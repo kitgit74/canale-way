@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Canale Way</string>
+    <string name="status_connected">ADB OK</string>
+    <string name="status_disconnected">Відключено</string>
+    <string name="status_connecting">Підключення…</string>
+    <string name="ip_hint">IP:порт або ZeroTier IP</string>
+    <string name="connect_btn">Підкл.</string>
+    <string name="disconnect_btn">Відкл.</string>
+    <string name="otg_hint">Підключіть кабель USB OTG і дозвольте налагодження USB на пристрої.</string>
+    <string name="tile_install">Встановити</string>
+    <string name="tile_install_sub">APK / APKS</string>
+    <string name="tile_apps">Програми</string>
+    <string name="tile_apps_sub">Видалити / Стоп</string>
+    <string name="tile_files">Файли</string>
+    <string name="tile_files_sub">Копіювати / Push</string>
+    <string name="tile_shell">ADB Shell</string>
+    <string name="tile_shell_sub">Команди</string>
+    <string name="saved_devices">Збережені пристрої</string>
+    <string name="tab_home">Головна</string>
+    <string name="tab_apps">Програми</string>
+    <string name="tab_files">Файли</string>
+    <string name="tab_shell">Shell</string>
+    <string name="btn_stop">Стоп</string>
+    <string name="btn_remove">Видалити</string>
+    <string name="btn_refresh">Оновити</string>
+    <string name="btn_push">Завантажити</string>
+    <string name="btn_send">OK</string>
+    <string name="shell_hint">Введіть команду ADB…</string>
+    <string name="no_device">Немає підключеного пристрою</string>
+</resources>
