@@ -170,7 +170,6 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
                     Triple(AppTab.HOME, s.tabHome, Icons.Rounded.Dashboard),
                     Triple(AppTab.APPS, s.tabApps, Icons.Rounded.Apps),
                     Triple(AppTab.FILES, s.tabFiles, Icons.Rounded.Folder),
-                    Triple(AppTab.SHELL, s.tabShell, Icons.Rounded.Terminal),
                 )
                 items.forEach { (tab, label, icon) ->
                     NavigationBarItem(
@@ -555,7 +554,7 @@ private fun HomeTilesScreen(
                 onClick = { onOpenTab(AppTab.APPS) }
             )
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             ActionTile(
                 modifier = Modifier.weight(1f),
                 icon = Icons.Rounded.Folder,
@@ -565,10 +564,11 @@ private fun HomeTilesScreen(
             )
             ActionTile(
                 modifier = Modifier.weight(1f),
-                icon = Icons.Rounded.Terminal,
-                title = s.tileShell,
-                subtitle = s.tileShellSub,
-                onClick = { onOpenTab(AppTab.SHELL) }
+                icon = Icons.Rounded.DeleteOutline,
+                title = s.tileUninstall,
+                subtitle = s.tileUninstallSub,
+                isDestructive = true,
+                onClick = { onOpenTab(AppTab.APPS) }
             )
         }
 
@@ -650,35 +650,55 @@ private fun ActionTile(
     title: String,
     subtitle: String,
     highlighted: Boolean = false,
+    isDestructive: Boolean = false,
     onClick: () -> Unit,
 ) {
     val bg = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
-    val fg = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-    val subFg = if (highlighted) fg.copy(alpha = 0.82f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val fg = when {
+        highlighted -> MaterialTheme.colorScheme.onPrimary
+        isDestructive -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val subFg = if (highlighted) fg.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val borderColor = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = bg,
-        tonalElevation = if (highlighted) 2.dp else 0.dp,
+        tonalElevation = 0.dp,
         modifier = modifier
-            .heightIn(min = 96.dp, max = 112.dp)
-            .border(
-                width = if (highlighted) 0.dp else 1.dp,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(18.dp)
-            )
+            .height(110.dp)
+            .border(width = 1.dp, color = borderColor, shape = RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = title, tint = fg, modifier = Modifier.size(26.dp))
-            Column {
-                Text(title, color = fg, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(subtitle, color = subFg, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            Icon(icon, contentDescription = title, tint = fg, modifier = Modifier.size(28.dp))
+            Spacer(Modifier.height(8.dp))
+            Text(
+                title,
+                color = fg,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                subtitle,
+                color = subFg,
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
