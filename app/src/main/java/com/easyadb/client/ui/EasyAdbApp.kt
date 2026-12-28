@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.easyadb.client.model.*
+import com.easyadb.client.ui.theme.AppThemeMode
 
 @Composable
 fun EasyAdbApp(vm: MainViewModel = viewModel()) {
@@ -204,14 +205,14 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
         ) {
             Spacer(Modifier.height(6.dp))
 
-            // Top bar: App title + single Language Dropdown (IT / MD / UA) + Wi-Fi/OTG toggle
+            // Top bar: App title (indented from edge) + single Language Dropdown (IT / MD / UA) + Dark/Papyrus toggle
             TopControlBar(
                 title = s.appTitle,
                 language = state.language,
-                mode = state.mode,
+                themeMode = state.themeMode,
                 s = s,
                 onSelectLanguage = vm::setLanguage,
-                onSelectMode = vm::setMode,
+                onSelectTheme = vm::setThemeMode,
             )
 
             Spacer(Modifier.height(8.dp))
@@ -289,10 +290,10 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
 private fun TopControlBar(
     title: String,
     language: AppLanguage,
-    mode: ConnectionMode,
+    themeMode: AppThemeMode,
     s: UiStrings,
     onSelectLanguage: (AppLanguage) -> Unit,
-    onSelectMode: (ConnectionMode) -> Unit,
+    onSelectTheme: (AppThemeMode) -> Unit,
 ) {
     var langExpanded by remember { mutableStateOf(false) }
 
@@ -303,12 +304,14 @@ private fun TopControlBar(
     ) {
         Text(
             text = title,
-            fontSize = 18.sp,
+            fontSize = 19.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 8.dp)
         )
 
         Row(
@@ -381,7 +384,7 @@ private fun TopControlBar(
                 }
             }
 
-            // Wi-Fi / OTG compact toggle
+            // Dark / Papyrus theme toggle
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
@@ -390,30 +393,43 @@ private fun TopControlBar(
                     .padding(3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ModeChip(s.wifiLabel, mode == ConnectionMode.WIFI) { onSelectMode(ConnectionMode.WIFI) }
-                ModeChip(s.otgLabel, mode == ConnectionMode.OTG) { onSelectMode(ConnectionMode.OTG) }
+                ThemeChip(
+                    icon = Icons.Rounded.DarkMode,
+                    contentDescription = "Dark",
+                    selected = themeMode == AppThemeMode.DARK,
+                    onClick = { onSelectTheme(AppThemeMode.DARK) }
+                )
+                ThemeChip(
+                    icon = Icons.Rounded.MenuBook,
+                    contentDescription = "Papyrus",
+                    selected = themeMode == AppThemeMode.PAPYRUS,
+                    onClick = { onSelectTheme(AppThemeMode.PAPYRUS) }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun ThemeChip(
+    icon: ImageVector,
+    contentDescription: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            softWrap = false,
-            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(15.dp),
+            tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -479,42 +495,34 @@ private fun ConnectionCard(
                 }
             }
 
-            if (state.mode == ConnectionMode.WIFI) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OutlinedTextField(
-                        value = state.ipInput,
-                        onValueChange = onIpChange,
-                        placeholder = { Text(s.ipHint, fontSize = 11.sp, maxLines = 1) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        textStyle = LocalTextStyle.current.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 44.dp)
-                    )
-                    Button(
-                        onClick = onConnect,
-                        enabled = !state.isConnecting,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        modifier = Modifier.heightIn(min = 44.dp)
-                    ) {
-                        Text(s.connectBtn, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
-                    }
-                }
-            } else {
-                Text(
-                    text = s.otgHint,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedTextField(
+                    value = state.ipInput,
+                    onValueChange = onIpChange,
+                    placeholder = { Text(s.ipHint, fontSize = 11.sp, maxLines = 1) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    textStyle = LocalTextStyle.current.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp)
                 )
+                Button(
+                    onClick = onConnect,
+                    enabled = !state.isConnecting,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.heightIn(min = 44.dp)
+                ) {
+                    Text(s.connectBtn, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
+                }
             }
         }
     }
