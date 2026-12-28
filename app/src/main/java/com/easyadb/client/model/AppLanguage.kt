@@ -62,6 +62,10 @@ data class UiStrings(
     val confirmYes: String,
     val confirmCancel: String,
     val installingApk: String,
+    val confirmUploadTitle: String,
+    val confirmUploadYes: String,
+    val uploadingFile: String,
+    val uploadedOk: String,
 )
 
 fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
@@ -116,6 +120,10 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
         confirmYes = "Sì, installa",
         confirmCancel = "Annulla",
         installingApk = "Installazione in corso…",
+        confirmUploadTitle = "Caricare questo file?",
+        confirmUploadYes = "Sì, carica",
+        uploadingFile = "Caricamento in corso…",
+        uploadedOk = "Caricato ✓",
     )
 
     AppLanguage.MD -> UiStrings(
@@ -169,6 +177,10 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
         confirmYes = "Da, instalează",
         confirmCancel = "Anulează",
         installingApk = "Se instalează…",
+        confirmUploadTitle = "Încarci acest fișier?",
+        confirmUploadYes = "Da, încarcă",
+        uploadingFile = "Se încarcă…",
+        uploadedOk = "Încărcat ✓",
     )
 
     AppLanguage.UA -> UiStrings(
@@ -222,5 +234,9 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
         confirmYes = "Так, встановити",
         confirmCancel = "Скасувати",
         installingApk = "Встановлення…",
+        confirmUploadTitle = "Завантажити цей файл?",
+        confirmUploadYes = "Так, завантажити",
+        uploadingFile = "Завантаження…",
+        uploadedOk = "Завантажено ✓",
     )
 }
