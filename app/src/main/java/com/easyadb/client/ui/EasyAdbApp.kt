@@ -323,6 +323,7 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
                         onRefresh = { vm.loadDriveFolder() },
                         onItemClick = vm::requestDriveAction,
                     )
+                    AppTab.SHELL -> Unit
                 }
             }
         }
@@ -739,7 +740,6 @@ private fun ActionTile(
         isDestructive -> MaterialTheme.colorScheme.error
         else -> MaterialTheme.colorScheme.onSurface
     }
-    val subFg = if (highlighted) fg.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
     val borderColor = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
 
     Surface(
@@ -747,7 +747,7 @@ private fun ActionTile(
         color = bg,
         tonalElevation = 0.dp,
         modifier = modifier
-            .height(110.dp)
+            .height(106.dp)
             .border(width = 1.dp, color = borderColor, shape = RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
@@ -759,22 +759,13 @@ private fun ActionTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = title, tint = fg, modifier = Modifier.size(28.dp))
-            Spacer(Modifier.height(8.dp))
+            Icon(icon, contentDescription = title, tint = fg, modifier = Modifier.size(30.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
                 title,
                 color = fg,
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                subtitle,
-                color = subFg,
-                fontSize = 11.sp,
+                fontSize = 15.sp,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
