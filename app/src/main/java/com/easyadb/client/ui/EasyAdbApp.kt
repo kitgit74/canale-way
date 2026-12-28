@@ -203,6 +203,25 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
         )
     }
 
+    if (!state.errorDialogMessage.isNullOrBlank()) {
+        AlertDialog(
+            onDismissRequest = vm::dismissErrorDialog,
+            title = { Text(s.errorPrefix.trimEnd(':'), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error) },
+            text = {
+                Text(
+                    text = state.errorDialogMessage!!,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp
+                )
+            },
+            confirmButton = {
+                Button(onClick = vm::dismissErrorDialog) {
+                    Text("OK")
+                }
+            }
+        )
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
