@@ -56,6 +56,7 @@ data class MainUiState(
     val driveItems: List<DriveItem> = emptyList(),
     val isLoadingDrive: Boolean = false,
     val pendingDriveItem: DriveItem? = null,
+    val errorDialogMessage: String? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -238,7 +239,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     isInstallingApk = false,
                     lastApkName = lastName ?: it.lastApkName,
-                    statusMessage = summary
+                    statusMessage = summary,
+                    errorDialogMessage = if (errors.isNotEmpty()) errors.joinToString("\n\n") else null
                 )
             }
             refreshApps()
@@ -400,7 +402,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isInstallingApk = false,
                         isUploadingFile = false,
-                        statusMessage = "${s.errorPrefix} ${err.message}"
+                        statusMessage = "${s.errorPrefix} ${err.message}",
+                        errorDialogMessage = "${item.name}\n${err.message}"
                     )
                 }
             }.onSuccess { localFile ->
@@ -421,7 +424,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             _state.update {
                                 it.copy(
                                     isInstallingApk = false,
-                                    statusMessage = "${s.errorPrefix} ${err.message}"
+                                    statusMessage = "${s.errorPrefix} ${err.message}",
+                                    errorDialogMessage = "${item.name}\n${err.message}"
                                 )
                             }
                         }
@@ -441,13 +445,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             _state.update {
                                 it.copy(
                                     isUploadingFile = false,
-                                    statusMessage = "${s.errorPrefix} ${err.message}"
+                                    statusMessage = "${s.errorPrefix} ${err.message}",
+                                    errorDialogMessage = "${item.name}\n${err.message}"
                                 )
                             }
                         }
                 }
             }
         }
+    }
+
+    fun dismissErrorDialog() {
+        _state.update { it.copy(errorDialogMessage = null) }
     }
 
     fun setShellInput(value: String) {
