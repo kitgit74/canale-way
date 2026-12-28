@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.easyadb.client.adb.AdbManager
 import com.easyadb.client.model.*
+import com.easyadb.client.ui.theme.AppThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +22,7 @@ import java.net.URL
 
 data class MainUiState(
     val language: AppLanguage = AppLanguage.IT,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
     val mode: ConnectionMode = ConnectionMode.WIFI,
     val currentTab: AppTab = AppTab.HOME,
     val ipInput: String = "192.168.1.45:5555",
@@ -58,6 +60,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(
         MainUiState(
             language = AppLanguage.fromCode(prefs.getString("lang", AppLanguage.IT.code)),
+            themeMode = AppThemeMode.fromCode(prefs.getString("theme_mode", AppThemeMode.DARK.code)),
             ipInput = prefs.getString("last_ip", "192.168.1.45:5555") ?: "192.168.1.45:5555",
         )
     )
@@ -66,6 +69,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setLanguage(lang: AppLanguage) {
         prefs.edit().putString("lang", lang.code).apply()
         _state.update { it.copy(language = lang) }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        prefs.edit().putString("theme_mode", mode.code).apply()
+        _state.update { it.copy(themeMode = mode) }
     }
 
     fun setMode(mode: ConnectionMode) {
