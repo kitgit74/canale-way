@@ -14,6 +14,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 class AdbManager(private val context: Context) {
 
@@ -55,82 +57,110 @@ class AdbManager(private val context: Context) {
         }
     }
 
+    private fun intLe(value: Int): ByteArray =
+        ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(value).array()
+
+    private fun readIntLe(bytes: ByteArray): Int =
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).int
+
     /**
-     * Pushes a local file using:
-     * 1) Raw binary ADB `exec:cat > path` (NO PTY corruption, waits for EOF flush!)
-     * 2) Fallback: native `dadb.push` (sync:)
+     * Official ADB sync SEND protocol using small 8 KB DATA chunks and
+     * explicitly waiting for adbd's 8-byte OKAY/FAIL ack before QUIT.
+     * Fixes Broken pipe and Size mismatch on Amazon Fire TV (AFTMM / Fire OS 6).
      */
+    private fun adbSyncSend(client: Dadb, localFile: File, remotePath: String, chunkSize: Int) {
+        val pathAndMode = "$remotePath,33188".toByteArray(Charsets.UTF_8) // 0100644
+        val mtime = (localFile.lastModified() / 1000L).toInt()
+
+        client.open("sync:").use { stream ->
+            val sink = stream.sink
+            val source = stream.source
+
+            // SEND header + path,mode
+            sink.write("SEND".toByteArray(Charsets.US_ASCII))
+            sink.write(intLe(pathAndMode.size))
+            sink.write(pathAndMode)
+            sink.flush()
+
+            // DATA chunks
+            val buffer = ByteArray(chunkSize)
+            FileInputStream(localFile).use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    sink.write("DATA".toByteArray(Charsets.US_ASCII))
+                    sink.write(intLe(read))
+                    sink.write(buffer, 0, read)
+                    sink.flush()
+                }
+            }
+
+            // DONE + mtime
+            sink.write("DONE".toByteArray(Charsets.US_ASCII))
+            sink.write(intLe(mtime))
+            sink.flush()
+
+            // Wait for adbd's OKAY / FAIL response (ensures 100% flushed to disk!)
+            val statusBytes = source.readByteArray(4)
+            val status = String(statusBytes, Charsets.US_ASCII)
+            val lenBytes = source.readByteArray(4)
+            val msgLen = readIntLe(lenBytes)
+            if (status != "OKAY") {
+                val msg = if (msgLen in 1..4096) {
+                    String(source.readByteArray(msgLen.toLong()), Charsets.UTF_8)
+                } else ""
+                throw IOException("SYNC $status: $msg")
+            }
+
+            // Clean QUIT
+            runCatching {
+                sink.write("QUIT".toByteArray(Charsets.US_ASCII))
+                sink.write(intLe(0))
+                sink.flush()
+            }
+        }
+    }
+
     private fun pushFileReliable(localFile: File, remotePath: String) {
         val host = lastHost ?: throw IOException("Not connected")
-        val expectedSize = localFile.length()
         val errors = mutableListOf<String>()
 
-        // Strategy 1: raw binary exec stream (works reliably on Fire TV AFTMM and Android TV)
+        // Strategy 1: Custom ADB sync SEND with 8 KB chunks + OKAY ack
         try {
             val client = openConnection(host, lastPort)
-            client.shell("rm -f \"$remotePath\"")
-            client.open("exec:cat > \"$remotePath\"").use { stream ->
-                val buffer = ByteArray(32 * 1024)
-                FileInputStream(localFile).use { input ->
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        stream.sink.write(buffer, 0, read)
-                        stream.sink.flush()
-                    }
-                }
-                runCatching { stream.sink.close() }
-                // Wait briefly for remote cat process to flush all bytes to flash
-                Thread.sleep(600)
-            }
-            val remoteSize = waitForSize(remotePath, expectedSize)
-            if (remoteSize == expectedSize) return
-            errors.add("exec size $remoteSize/$expectedSize")
+            adbSyncSend(client, localFile, remotePath, chunkSize = 8 * 1024)
+            return
         } catch (e: Throwable) {
-            errors.add("exec: ${e.message}")
+            errors.add("sync8k: ${e.message}")
         }
 
-        // Strategy 2: native dadb sync push
+        // Strategy 2: Even smaller 4 KB chunks (for very strict Wi-Fi / Fire OS buffers)
+        try {
+            val client = openConnection(host, lastPort)
+            adbSyncSend(client, localFile, remotePath, chunkSize = 4 * 1024)
+            return
+        } catch (e: Throwable) {
+            errors.add("sync4k: ${e.message}")
+        }
+
+        // Strategy 3: Native dadb.push
         try {
             val client = openConnection(host, lastPort)
             client.push(localFile, remotePath)
-            val remoteSize = waitForSize(remotePath, expectedSize)
-            if (remoteSize == expectedSize) return
-            errors.add("sync size $remoteSize/$expectedSize")
+            return
         } catch (e: Throwable) {
-            errors.add("sync: ${e.message}")
+            errors.add("dadb: ${e.message}")
         }
 
         throw IOException("Push failed (${errors.joinToString("; ")})")
     }
 
-    private fun waitForSize(remotePath: String, expected: Long): Long {
-        var lastSize = -1L
-        repeat(4) { attempt ->
-            val size = runCatching {
-                withReconnect { c ->
-                    c.shell("wc -c < \"$remotePath\"").output.trim().toLongOrNull() ?: -1L
-                }
-            }.getOrDefault(-1L)
-            lastSize = size
-            if (size == expected) return size
-            if (attempt < 3) Thread.sleep(500)
-        }
-        return lastSize
-    }
-
-    /**
-     * Installs an APK cleanly on Android TV & Fire TV (including AFTMM):
-     * 1) Push via raw binary `exec:cat` to /data/local/tmp + `pm install -r -t`
-     * 2) Push via raw binary `exec:cat` to /sdcard/Download + `pm install -r -t`
-     * 3) Fallback: native `dadb.install(file)`
-     */
     private fun installApkReliable(localFile: File, displayName: String): String {
         val host = lastHost ?: throw IOException("Not connected")
         val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         val errors = mutableListOf<String>()
 
-        // Strategy 1: Push to /data/local/tmp via raw exec:cat + pm install -r -t
+        // Strategy 1: Upload to /data/local/tmp via 8KB/4KB ADB sync + OKAY ack, then pm install -r -t
         val remoteTmp = "/data/local/tmp/$safeName"
         try {
             pushFileReliable(localFile, remoteTmp)
@@ -146,7 +176,7 @@ class AdbManager(private val context: Context) {
             errors.add("tmp: ${e.message}")
         }
 
-        // Strategy 2: Push to /sdcard/Download via raw exec:cat + pm install -r -t
+        // Strategy 2: Upload to /sdcard/Download via 8KB/4KB ADB sync + OKAY ack, then pm install -r -t
         val remoteSd = "/sdcard/Download/$safeName"
         try {
             pushFileReliable(localFile, remoteSd)
@@ -160,7 +190,7 @@ class AdbManager(private val context: Context) {
             errors.add("sd: ${e.message}")
         }
 
-        // Strategy 3: Native dadb.install (streaming install)
+        // Strategy 3: Native dadb.install
         try {
             val client = openConnection(host, lastPort)
             client.install(localFile)
