@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Canale Way</string>
+    <string name="app_name">CanaleWay</string>
     <string name="status_connected">ADB OK</string>
     <string name="status_disconnected">Відключено</string>
     <string name="status_connecting">Підключення…</string>
