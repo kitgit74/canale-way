@@ -3,6 +3,7 @@ package com.easyadb.client.ui
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.easyadb.client.adb.AdbManager
@@ -41,6 +42,9 @@ data class MainUiState(
     val isCheckingUpdate: Boolean = false,
     val latestVersion: String? = null,
     val latestApkUrl: String = "https://github.com/kitgit74/canale-way/releases/latest/download/CanaleWay.apk",
+    val pendingApkUri: Uri? = null,
+    val pendingApkName: String? = null,
+    val isInstallingApk: Boolean = false,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -158,16 +162,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun installApk(uri: Uri) {
+    fun requestInstallApk(uri: Uri) {
+        val name = getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx != -1 && cursor.moveToFirst()) cursor.getString(idx) else null
+        } ?: uri.lastPathSegment ?: "app.apk"
+        _state.update { it.copy(pendingApkUri = uri, pendingApkName = name) }
+    }
+
+    fun cancelInstallApk() {
+        _state.update { it.copy(pendingApkUri = null, pendingApkName = null) }
+    }
+
+    fun confirmInstallApk() {
+        val uri = _state.value.pendingApkUri ?: return
         val s = stringsFor(_state.value.language)
+        if (!_state.value.isConnected) {
+            _state.update {
+                it.copy(
+                    pendingApkUri = null,
+                    pendingApkName = null,
+                    statusMessage = s.noDevice
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                pendingApkUri = null,
+                pendingApkName = null,
+                isInstallingApk = true,
+                statusMessage = s.installingApk
+            )
+        }
         viewModelScope.launch {
             adb.installApk(uri)
                 .onSuccess { name ->
-                    _state.update { it.copy(lastApkName = name, statusMessage = "$name — ${s.installedOk}") }
+                    _state.update {
+                        it.copy(
+                            isInstallingApk = false,
+                            lastApkName = name,
+                            statusMessage = "$name — ${s.installedOk}"
+                        )
+                    }
                     refreshApps()
                 }
                 .onFailure { err ->
-                    _state.update { it.copy(statusMessage = "${s.errorPrefix} ${err.message}") }
+                    _state.update {
+                        it.copy(
+                            isInstallingApk = false,
+                            statusMessage = "${s.errorPrefix} ${err.message}"
+                        )
+                    }
                 }
         }
     }
