@@ -1,6 +1,9 @@
 package com.easyadb.client.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +35,17 @@ import com.easyadb.client.model.*
 fun EasyAdbApp(vm: MainViewModel = viewModel()) {
     val state by vm.state.collectAsState()
     val s = remember(state.language) { stringsFor(state.language) }
+    val context = LocalContext.current
+    val currentVersion = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.1"
+        }.getOrDefault("1.0.1")
+    }
+    val openUrl: (String) -> Unit = { url ->
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
+    }
 
     val apkPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -114,9 +128,11 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
                     AppTab.HOME -> HomeTilesScreen(
                         state = state,
                         s = s,
+                        currentVersion = currentVersion,
                         onInstallApk = { apkPicker.launch(arrayOf("*/*")) },
                         onOpenTab = vm::setTab,
                         onSelectDevice = vm::selectSavedDevice,
+                        onCheckUpdate = { vm.checkForUpdates(currentVersion, openUrl) },
                     )
                     AppTab.APPS -> AppsScreen(
                         state = state,
@@ -371,9 +387,11 @@ private fun ConnectionCard(
 private fun HomeTilesScreen(
     state: MainUiState,
     s: UiStrings,
+    currentVersion: String,
     onInstallApk: () -> Unit,
     onOpenTab: (AppTab) -> Unit,
     onSelectDevice: (SavedDevice) -> Unit,
+    onCheckUpdate: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // 2x2 Quick Action Tiles (Variant 1)
@@ -428,6 +446,50 @@ private fun HomeTilesScreen(
                         Icon(Icons.Rounded.Tv, contentDescription = null, modifier = Modifier.size(16.dp))
                     }
                 )
+            }
+        }
+
+        // Update from GitHub card
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = "${s.versionLabel} v$currentVersion",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "GitHub • kitgit74/canale-way",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(
+                    onClick = onCheckUpdate,
+                    enabled = !state.isCheckingUpdate,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.SystemUpdate,
+                        contentDescription = s.updateBtn,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(s.updateBtn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 
