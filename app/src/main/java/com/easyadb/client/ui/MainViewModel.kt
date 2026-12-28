@@ -1,0 +1,222 @@
+package com.easyadb.client.ui
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.easyadb.client.adb.AdbManager
+import com.easyadb.client.model.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class MainUiState(
+    val language: AppLanguage = AppLanguage.IT,
+    val mode: ConnectionMode = ConnectionMode.WIFI,
+    val currentTab: AppTab = AppTab.HOME,
+    val ipInput: String = "192.168.1.45:5555",
+    val isConnected: Boolean = false,
+    val isConnecting: Boolean = false,
+    val deviceModel: String = "—",
+    val statusMessage: String? = null,
+    val lastApkName: String? = null,
+    val savedDevices: List<SavedDevice> = listOf(
+        SavedDevice("Mi Box S", "192.168.1.45:5555"),
+        SavedDevice("TV Cucina", "192.168.1.60:5555"),
+    ),
+    val apps: List<RemoteApp> = emptyList(),
+    val userAppsOnly: Boolean = true,
+    val currentDir: String = "/sdcard/Download",
+    val files: List<RemoteFile> = emptyList(),
+    val shellInput: String = "",
+    val shellOutput: String = "$ adb ready",
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val prefs = application.getSharedPreferences("easyadb_prefs", Context.MODE_PRIVATE)
+    private val adb = AdbManager(application)
+
+    private val _state = MutableStateFlow(
+        MainUiState(
+            language = AppLanguage.fromCode(prefs.getString("lang", AppLanguage.IT.code)),
+            ipInput = prefs.getString("last_ip", "192.168.1.45:5555") ?: "192.168.1.45:5555",
+        )
+    )
+    val state: StateFlow<MainUiState> = _state.asStateFlow()
+
+    fun setLanguage(lang: AppLanguage) {
+        prefs.edit().putString("lang", lang.code).apply()
+        _state.update { it.copy(language = lang) }
+    }
+
+    fun setMode(mode: ConnectionMode) {
+        _state.update { it.copy(mode = mode) }
+    }
+
+    fun setTab(tab: AppTab) {
+        _state.update { it.copy(currentTab = tab) }
+        if (tab == AppTab.APPS && _state.value.isConnected && _state.value.apps.isEmpty()) {
+            refreshApps()
+        } else if (tab == AppTab.FILES && _state.value.isConnected && _state.value.files.isEmpty()) {
+            loadFiles(_state.value.currentDir)
+        }
+    }
+
+    fun setIpInput(value: String) {
+        _state.update { it.copy(ipInput = value) }
+    }
+
+    fun selectSavedDevice(device: SavedDevice) {
+        _state.update { it.copy(ipInput = device.address, mode = ConnectionMode.WIFI) }
+        connect()
+    }
+
+    fun connect() {
+        val address = _state.value.ipInput.trim()
+        if (address.isEmpty()) return
+        prefs.edit().putString("last_ip", address).apply()
+        _state.update { it.copy(isConnecting = true, statusMessage = null) }
+
+        viewModelScope.launch {
+            adb.connect(address)
+                .onSuccess { model ->
+                    val updatedList = (_state.value.savedDevices + SavedDevice(model, address))
+                        .distinctBy { it.address }
+                    _state.update {
+                        it.copy(
+                            isConnected = true,
+                            isConnecting = false,
+                            deviceModel = model,
+                            savedDevices = updatedList,
+                            statusMessage = "$model ($address)"
+                        )
+                    }
+                    refreshApps()
+                    loadFiles(_state.value.currentDir)
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            isConnected = false,
+                            isConnecting = false,
+                            statusMessage = err.message ?: "Connection failed"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun disconnect() {
+        adb.disconnect()
+        _state.update {
+            it.copy(isConnected = false, deviceModel = "—", apps = emptyList(), files = emptyList())
+        }
+    }
+
+    fun toggleUserAppsOnly(userOnly: Boolean) {
+        _state.update { it.copy(userAppsOnly = userOnly) }
+        refreshApps()
+    }
+
+    fun refreshApps() {
+        if (!_state.value.isConnected) return
+        viewModelScope.launch {
+            adb.listPackages(_state.value.userAppsOnly)
+                .onSuccess { list -> _state.update { it.copy(apps = list) } }
+                .onFailure { err -> _state.update { it.copy(statusMessage = err.message) } }
+        }
+    }
+
+    fun stopApp(pkg: String) {
+        viewModelScope.launch {
+            adb.forceStop(pkg)
+                .onSuccess { _state.update { it.copy(statusMessage = "force-stop $pkg ✓") } }
+                .onFailure { err -> _state.update { it.copy(statusMessage = err.message) } }
+        }
+    }
+
+    fun uninstallApp(pkg: String) {
+        viewModelScope.launch {
+            adb.uninstall(pkg)
+                .onSuccess { out ->
+                    _state.update { it.copy(statusMessage = "$pkg: $out") }
+                    refreshApps()
+                }
+                .onFailure { err -> _state.update { it.copy(statusMessage = err.message) } }
+        }
+    }
+
+    fun installApk(uri: Uri) {
+        val s = stringsFor(_state.value.language)
+        viewModelScope.launch {
+            adb.installApk(uri)
+                .onSuccess { name ->
+                    _state.update { it.copy(lastApkName = name, statusMessage = "$name — ${s.installedOk}") }
+                    refreshApps()
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(statusMessage = "${s.errorPrefix} ${err.message}") }
+                }
+        }
+    }
+
+    fun loadFiles(path: String) {
+        if (!_state.value.isConnected) return
+        viewModelScope.launch {
+            adb.listFiles(path)
+                .onSuccess { list -> _state.update { it.copy(currentDir = path, files = list) } }
+                .onFailure { err -> _state.update { it.copy(statusMessage = err.message) } }
+        }
+    }
+
+    fun navigateUp() {
+        val current = _state.value.currentDir.trimEnd('/')
+        val parent = current.substringBeforeLast('/', "/sdcard").ifBlank { "/" }
+        loadFiles(parent)
+    }
+
+    fun pushFile(uri: Uri) {
+        viewModelScope.launch {
+            adb.pushFile(uri, _state.value.currentDir)
+                .onSuccess { target ->
+                    _state.update { it.copy(statusMessage = "Push → $target ✓") }
+                    loadFiles(_state.value.currentDir)
+                }
+                .onFailure { err -> _state.update { it.copy(statusMessage = err.message) } }
+        }
+    }
+
+    fun setShellInput(value: String) {
+        _state.update { it.copy(shellInput = value) }
+    }
+
+    fun runShellCommand(command: String = _state.value.shellInput) {
+        val cmd = command.trim()
+        if (cmd.isEmpty()) return
+        viewModelScope.launch {
+            adb.shell(cmd)
+                .onSuccess { out ->
+                    _state.update {
+                        it.copy(
+                            shellInput = "",
+                            shellOutput = "$ $cmd\n${out.ifBlank { "(ok)" }}\n\n${it.shellOutput}".take(4000)
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(shellOutput = "$ $cmd\nERR: ${err.message}\n\n${it.shellOutput}".take(4000))
+                    }
+                }
+        }
+    }
+
+    override fun onCleared() {
+        adb.disconnect()
+        super.onCleared()
+    }
+}
