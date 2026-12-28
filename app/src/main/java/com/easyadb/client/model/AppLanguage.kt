@@ -51,6 +51,12 @@ data class UiStrings(
     val languageMenuTitle: String,
     val userAppsOnly: String,
     val allApps: String,
+    val updateBtn: String,
+    val updateChecking: String,
+    val updateUpToDate: String,
+    val updateAvailablePrefix: String,
+    val updateDownloadBtn: String,
+    val versionLabel: String,
 )
 
 fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
@@ -94,6 +100,12 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
         languageMenuTitle = "Lingua",
         userAppsOnly = "Utente",
         allApps = "Tutte",
+        updateBtn = "Aggiorna",
+        updateChecking = "Controllo aggiornamenti…",
+        updateUpToDate = "Hai già l’ultima versione",
+        updateAvailablePrefix = "Nuova versione disponibile:",
+        updateDownloadBtn = "Scarica APK",
+        versionLabel = "Versione",
     )
 
     AppLanguage.MD -> UiStrings(
@@ -136,6 +148,12 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
         languageMenuTitle = "Limbă",
         userAppsOnly = "Utilizator",
         allApps = "Toate",
+        updateBtn = "Actualizează",
+        updateChecking = "Se verifică actualizările…",
+        updateUpToDate = "Ai deja ultima versiune",
+        updateAvailablePrefix = "Versiune nouă disponibilă:",
+        updateDownloadBtn = "Descarcă APK",
+        versionLabel = "Versiune",
     )
 
     AppLanguage.UA -> UiStrings(
@@ -178,5 +196,11 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
         languageMenuTitle = "Мова",
         userAppsOnly = "Корист.",
         allApps = "Всі",
+        updateBtn = "Оновити",
+        updateChecking = "Перевірка оновлень…",
+        updateUpToDate = "У тебе вже остання версія",
+        updateAvailablePrefix = "Доступна нова версія:",
+        updateDownloadBtn = "Завантажити APK",
+        versionLabel = "Версія",
     )
 }
