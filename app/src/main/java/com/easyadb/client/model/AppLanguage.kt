@@ -70,7 +70,7 @@ data class UiStrings(
 
 fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
     AppLanguage.IT -> UiStrings(
-        appTitle = "CanaleWay",
+        appTitle = "Vladuska",
         statusConnected = "ADB OK",
         statusDisconnected = "Disconnesso",
         statusConnecting = "Connessione…",
@@ -127,7 +127,7 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
     )
 
     AppLanguage.MD -> UiStrings(
-        appTitle = "CanaleWay",
+        appTitle = "Vladuska",
         statusConnected = "ADB OK",
         statusDisconnected = "Deconectat",
         statusConnecting = "Conectare…",
@@ -184,7 +184,7 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
     )
 
     AppLanguage.UA -> UiStrings(
-        appTitle = "CanaleWay",
+        appTitle = "Vladuska",
         statusConnected = "ADB OK",
         statusDisconnected = "Відключено",
         statusConnecting = "Підключення…",
