@@ -7,6 +7,8 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.easyadb.client.adb.AdbManager
+import com.easyadb.client.drive.DriveItem
+import com.easyadb.client.drive.GoogleDriveClient
 import com.easyadb.client.model.*
 import com.easyadb.client.ui.theme.AppThemeMode
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +52,10 @@ data class MainUiState(
     val pendingUploadName: String? = null,
     val isUploadingFile: Boolean = false,
     val pendingDeleteFile: RemoteFile? = null,
+    val driveStack: List<Pair<String, String>> = listOf(GoogleDriveClient.DEFAULT_FOLDER_ID to "Must have"),
+    val driveItems: List<DriveItem> = emptyList(),
+    val isLoadingDrive: Boolean = false,
+    val pendingDriveItem: DriveItem? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -86,6 +92,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             refreshApps()
         } else if (tab == AppTab.FILES && _state.value.isConnected && _state.value.files.isEmpty()) {
             loadFiles(_state.value.currentDir)
+        } else if (tab == AppTab.DRIVE && _state.value.driveItems.isEmpty()) {
+            loadDriveFolder()
         }
     }
 
@@ -318,6 +326,125 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .onFailure { err ->
                     _state.update { it.copy(statusMessage = "${s.errorPrefix} ${err.message}") }
                 }
+        }
+    }
+
+    fun loadDriveFolder(folderId: String = _state.value.driveStack.last().first) {
+        _state.update { it.copy(isLoadingDrive = true) }
+        viewModelScope.launch {
+            GoogleDriveClient.listFolder(folderId)
+                .onSuccess { items ->
+                    _state.update { it.copy(driveItems = items, isLoadingDrive = false) }
+                }
+                .onFailure { err ->
+                    val s = stringsFor(_state.value.language)
+                    _state.update {
+                        it.copy(
+                            isLoadingDrive = false,
+                            statusMessage = "${s.errorPrefix} ${err.message}"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openDriveFolder(item: DriveItem) {
+        _state.update { it.copy(driveStack = it.driveStack + (item.id to item.name)) }
+        loadDriveFolder(item.id)
+    }
+
+    fun navigateDriveUp() {
+        val stack = _state.value.driveStack
+        if (stack.size <= 1) {
+            _state.update { it.copy(currentTab = AppTab.HOME) }
+            return
+        }
+        val next = stack.dropLast(1)
+        _state.update { it.copy(driveStack = next) }
+        loadDriveFolder(next.last().first)
+    }
+
+    fun requestDriveAction(item: DriveItem) {
+        if (item.isFolder) {
+            openDriveFolder(item)
+        } else {
+            _state.update { it.copy(pendingDriveItem = item) }
+        }
+    }
+
+    fun cancelDriveAction() {
+        _state.update { it.copy(pendingDriveItem = null) }
+    }
+
+    fun confirmDriveAction() {
+        val item = _state.value.pendingDriveItem ?: return
+        val s = stringsFor(_state.value.language)
+        if (!_state.value.isConnected) {
+            _state.update { it.copy(pendingDriveItem = null, statusMessage = s.noDevice) }
+            return
+        }
+        _state.update {
+            it.copy(
+                pendingDriveItem = null,
+                isInstallingApk = item.isApk,
+                isUploadingFile = !item.isApk,
+                statusMessage = "${s.driveDownloading} ${item.name}"
+            )
+        }
+        viewModelScope.launch {
+            val dl = GoogleDriveClient.downloadFile(getApplication(), item)
+            dl.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isInstallingApk = false,
+                        isUploadingFile = false,
+                        statusMessage = "${s.errorPrefix} ${err.message}"
+                    )
+                }
+            }.onSuccess { localFile ->
+                if (item.isApk) {
+                    _state.update { it.copy(statusMessage = "${s.installingApk} ${item.name}") }
+                    adb.installApkFile(localFile, item.name)
+                        .onSuccess { name ->
+                            _state.update {
+                                it.copy(
+                                    isInstallingApk = false,
+                                    lastApkName = name,
+                                    statusMessage = "$name — ${s.installedOk}"
+                                )
+                            }
+                            refreshApps()
+                        }
+                        .onFailure { err ->
+                            _state.update {
+                                it.copy(
+                                    isInstallingApk = false,
+                                    statusMessage = "${s.errorPrefix} ${err.message}"
+                                )
+                            }
+                        }
+                } else {
+                    _state.update { it.copy(statusMessage = "${s.uploadingFile} ${item.name}") }
+                    adb.pushLocalFile(localFile, _state.value.currentDir, item.name)
+                        .onSuccess { target ->
+                            _state.update {
+                                it.copy(
+                                    isUploadingFile = false,
+                                    statusMessage = "$target — ${s.uploadedOk}"
+                                )
+                            }
+                            loadFiles(_state.value.currentDir)
+                        }
+                        .onFailure { err ->
+                            _state.update {
+                                it.copy(
+                                    isUploadingFile = false,
+                                    statusMessage = "${s.errorPrefix} ${err.message}"
+                                )
+                            }
+                        }
+                }
+            }
         }
     }
 
