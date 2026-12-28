@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Canale Way</string>
+    <string name="status_connected">ADB OK</string>
+    <string name="status_disconnected">Disconnesso</string>
+    <string name="status_connecting">Connessione…</string>
+    <string name="ip_hint">IP:porta o IP ZeroTier</string>
+    <string name="connect_btn">Connetti</string>
+    <string name="disconnect_btn">Scollega</string>
+    <string name="otg_hint">Collega il cavo USB OTG e autorizza il debug USB sul dispositivo.</string>
+    <string name="tile_install">Installa</string>
+    <string name="tile_install_sub">APK / APKS</string>
+    <string name="tile_apps">App</string>
+    <string name="tile_apps_sub">Rimuovi / Ferma</string>
+    <string name="tile_files">File</string>
+    <string name="tile_files_sub">Copia / Push</string>
+    <string name="tile_shell">ADB Shell</string>
+    <string name="tile_shell_sub">Comandi</string>
+    <string name="saved_devices">Dispositivi salvati</string>
+    <string name="tab_home">Home</string>
+    <string name="tab_apps">App</string>
+    <string name="tab_files">File</string>
+    <string name="tab_shell">Shell</string>
+    <string name="btn_stop">Ferma</string>
+    <string name="btn_remove">Rimuovi</string>
+    <string name="btn_refresh">Aggiorna</string>
+    <string name="btn_push">Carica file</string>
+    <string name="btn_send">Invia</string>
+    <string name="shell_hint">Inserisci comando ADB…</string>
+    <string name="no_device">Nessun dispositivo connesso</string>
+</resources>
