@@ -23,17 +23,17 @@ private val DarkColors = darkColorScheme(
     primary = Color(0xFF3B82F6),
     onPrimary = Color.White,
     background = Color(0xFF0F1115),
-    surface = Color(0xFF171A21),
+    surface = Color(0xFF171B24),
     onBackground = Color(0xFFF3F4F6),
     onSurface = Color(0xFFF3F4F6),
-    surfaceVariant = Color(0xFF222733),
+    surfaceVariant = Color(0xFF252B38),
     onSurfaceVariant = Color(0xFF9CA3AF),
     error = Color(0xFFF87171),
 )
 
 @Composable
 fun EasyAdbTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
