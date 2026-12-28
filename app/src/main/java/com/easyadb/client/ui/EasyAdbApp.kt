@@ -50,21 +50,30 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
     }
 
     val apkPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri -> if (uri != null) vm.requestInstallApk(uri) }
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> if (uris.isNotEmpty()) vm.requestInstallApks(uris) }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) vm.requestUploadFile(uri) }
 
-    if (state.pendingApkUri != null && state.pendingApkName != null) {
+    if (state.pendingApks.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = vm::cancelInstallApk,
-            title = { Text(s.confirmInstallTitle, fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    text = if (state.pendingApks.size == 1) s.confirmInstallTitle
+                    else "${s.confirmInstallTitle} (${state.pendingApks.size})",
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("${s.confirmInstallBody} ${state.pendingApkName}")
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    state.pendingApks.forEach { (_, name) ->
+                        Text("• $name", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     if (!state.isConnected) {
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = s.noDevice,
                             color = MaterialTheme.colorScheme.error,
@@ -80,6 +89,34 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
             },
             dismissButton = {
                 TextButton(onClick = vm::cancelInstallApk) {
+                    Text(s.confirmCancel)
+                }
+            }
+        )
+    }
+
+    if (state.pendingDeleteFile != null) {
+        val target = state.pendingDeleteFile!!
+        AlertDialog(
+            onDismissRequest = vm::cancelDeleteFile,
+            title = { Text(s.confirmDeleteTitle, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = target.name,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = vm::confirmDeleteFile,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text(s.confirmDeleteYes)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = vm::cancelDeleteFile) {
                     Text(s.confirmCancel)
                 }
             }
@@ -233,6 +270,7 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
                         onOpenDir = vm::loadFiles,
                         onNavigateUp = vm::navigateUp,
                         onPushFile = { filePicker.launch(arrayOf("*/*")) },
+                        onDeleteFile = vm::requestDeleteFile,
                     )
                     AppTab.SHELL -> ShellScreen(
                         state = state,
@@ -731,6 +769,7 @@ private fun FilesScreen(
     onOpenDir: (String) -> Unit,
     onNavigateUp: () -> Unit,
     onPushFile: () -> Unit,
+    onDeleteFile: (RemoteFile) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
@@ -789,11 +828,24 @@ private fun FilesScreen(
                                 )
                                 Text(item.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text(
-                                text = if (item.isDirectory) s.folderLabel else item.sizeLabel,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = if (item.isDirectory) s.folderLabel else item.sizeLabel,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                IconButton(
+                                    onClick = { onDeleteFile(item) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = s.confirmDeleteYes,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
