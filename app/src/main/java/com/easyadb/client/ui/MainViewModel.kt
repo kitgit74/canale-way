@@ -42,12 +42,12 @@ data class MainUiState(
     val isCheckingUpdate: Boolean = false,
     val latestVersion: String? = null,
     val latestApkUrl: String = "https://github.com/kitgit74/canale-way/releases/latest/download/Vladuska_v1.0.0.apk",
-    val pendingApkUri: Uri? = null,
-    val pendingApkName: String? = null,
+    val pendingApks: List<Pair<Uri, String>> = emptyList(),
     val isInstallingApk: Boolean = false,
     val pendingUploadUri: Uri? = null,
     val pendingUploadName: String? = null,
     val isUploadingFile: Boolean = false,
+    val pendingDeleteFile: RemoteFile? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -165,59 +165,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun requestInstallApk(uri: Uri) {
-        val name = getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+    private fun resolveDisplayName(uri: Uri): String =
+        getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (idx != -1 && cursor.moveToFirst()) cursor.getString(idx) else null
         } ?: uri.lastPathSegment ?: "app.apk"
-        _state.update { it.copy(pendingApkUri = uri, pendingApkName = name) }
+
+    fun requestInstallApks(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val items = uris.map { it to resolveDisplayName(it) }
+        _state.update { it.copy(pendingApks = items) }
     }
 
     fun cancelInstallApk() {
-        _state.update { it.copy(pendingApkUri = null, pendingApkName = null) }
+        _state.update { it.copy(pendingApks = emptyList()) }
     }
 
     fun confirmInstallApk() {
-        val uri = _state.value.pendingApkUri ?: return
+        val queue = _state.value.pendingApks
+        if (queue.isEmpty()) return
         val s = stringsFor(_state.value.language)
         if (!_state.value.isConnected) {
-            _state.update {
-                it.copy(
-                    pendingApkUri = null,
-                    pendingApkName = null,
-                    statusMessage = s.noDevice
-                )
-            }
+            _state.update { it.copy(pendingApks = emptyList(), statusMessage = s.noDevice) }
             return
         }
         _state.update {
             it.copy(
-                pendingApkUri = null,
-                pendingApkName = null,
+                pendingApks = emptyList(),
                 isInstallingApk = true,
-                statusMessage = s.installingApk
+                statusMessage = "${s.installingApk} (0/${queue.size})"
             )
         }
         viewModelScope.launch {
-            adb.installApk(uri)
-                .onSuccess { name ->
-                    _state.update {
-                        it.copy(
-                            isInstallingApk = false,
-                            lastApkName = name,
-                            statusMessage = "$name — ${s.installedOk}"
-                        )
-                    }
-                    refreshApps()
+            var okCount = 0
+            val errors = mutableListOf<String>()
+            var lastName: String? = null
+            queue.forEachIndexed { idx, (uri, displayName) ->
+                _state.update {
+                    it.copy(statusMessage = "${s.installingApk} ${idx + 1}/${queue.size}: $displayName")
                 }
-                .onFailure { err ->
-                    _state.update {
-                        it.copy(
-                            isInstallingApk = false,
-                            statusMessage = "${s.errorPrefix} ${err.message}"
-                        )
+                adb.installApk(uri)
+                    .onSuccess { name ->
+                        okCount++
+                        lastName = name
                     }
-                }
+                    .onFailure { err ->
+                        errors.add("$displayName: ${err.message}")
+                    }
+            }
+            val summary = if (errors.isEmpty()) {
+                "${s.installBatchSummary} $okCount/${queue.size} ✓"
+            } else {
+                "${s.installBatchSummary} $okCount/${queue.size} • ${errors.first()}"
+            }
+            _state.update {
+                it.copy(
+                    isInstallingApk = false,
+                    lastApkName = lastName ?: it.lastApkName,
+                    statusMessage = summary
+                )
+            }
+            refreshApps()
         }
     }
 
@@ -277,6 +285,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update {
                         it.copy(isUploadingFile = false, statusMessage = "${s.errorPrefix} ${err.message}")
                     }
+                }
+        }
+    }
+
+    fun requestDeleteFile(file: RemoteFile) {
+        _state.update { it.copy(pendingDeleteFile = file) }
+    }
+
+    fun cancelDeleteFile() {
+        _state.update { it.copy(pendingDeleteFile = null) }
+    }
+
+    fun confirmDeleteFile() {
+        val target = _state.value.pendingDeleteFile ?: return
+        val s = stringsFor(_state.value.language)
+        _state.update { it.copy(pendingDeleteFile = null) }
+        viewModelScope.launch {
+            adb.deleteFile(target.path, target.isDirectory)
+                .onSuccess {
+                    _state.update { it.copy(statusMessage = "${target.name} — ${s.deletedOk}") }
+                    loadFiles(_state.value.currentDir)
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(statusMessage = "${s.errorPrefix} ${err.message}") }
                 }
         }
     }
