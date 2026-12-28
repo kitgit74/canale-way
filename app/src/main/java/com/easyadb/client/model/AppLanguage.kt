@@ -70,6 +70,8 @@ data class UiStrings(
     val confirmDeleteYes: String,
     val deletedOk: String,
     val installBatchSummary: String,
+    val tileUninstall: String,
+    val tileUninstallSub: String,
 )
 
 fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
@@ -132,6 +134,8 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
         confirmDeleteYes = "Elimina",
         deletedOk = "Eliminato ✓",
         installBatchSummary = "Installazione completata:",
+        tileUninstall = "Rimuovi",
+        tileUninstallSub = "Disinstalla app",
     )
 
     AppLanguage.MD -> UiStrings(
@@ -193,6 +197,8 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
         confirmDeleteYes = "Șterge",
         deletedOk = "Șters ✓",
         installBatchSummary = "Instalare finalizată:",
+        tileUninstall = "Șterge",
+        tileUninstallSub = "Dezinstalează",
     )
 
     AppLanguage.UA -> UiStrings(
@@ -254,5 +260,7 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
         confirmDeleteYes = "Видалити",
         deletedOk = "Видалено ✓",
         installBatchSummary = "Встановлено:",
+        tileUninstall = "Видалити",
+        tileUninstallSub = "З ТВ-бокса",
     )
 }
