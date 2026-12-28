@@ -3,6 +3,7 @@ package com.easyadb.client.adb
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
 import com.easyadb.client.model.RemoteApp
 import com.easyadb.client.model.RemoteFile
 import dadb.AdbKeyPair
@@ -12,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 
 class AdbManager(private val context: Context) {
@@ -49,9 +51,52 @@ class AdbManager(private val context: Context) {
         return try {
             block(current)
         } catch (e: IOException) {
-            // Auto-reconnect once on Broken pipe / Software caused connection abort
             val fresh = openConnection(host, lastPort)
             block(fresh)
+        }
+    }
+
+    /**
+     * Uploads a local file using fast ADB sync push first; if the target TV box
+     * drops the sync stream (Broken pipe / Software caused connection abort),
+     * automatically falls back to small chunked base64 writes over adb shell.
+     */
+    private fun pushFileReliable(localFile: File, remotePath: String) {
+        val host = lastHost ?: throw IOException("Not connected")
+        try {
+            val client = openConnection(host, lastPort)
+            client.push(localFile, remotePath)
+            return
+        } catch (_: IOException) {
+            // Fall through to chunked shell transfer
+        }
+
+        // Fallback: safe 12 KB raw chunks encoded as base64 over adb shell
+        val b64Remote = "$remotePath.b64"
+        withReconnect { it.shell("rm -f \"$b64Remote\" \"$remotePath\"") }
+
+        val buffer = ByteArray(12 * 1024)
+        FileInputStream(localFile).use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                val chunk = if (read == buffer.size) buffer else buffer.copyOf(read)
+                val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
+                withReconnect { client ->
+                    client.shell("printf '%s' '$b64' >> \"$b64Remote\"")
+                }
+            }
+        }
+
+        val decodeOut = withReconnect { client ->
+            val r = client.shell("base64 -d \"$b64Remote\" > \"$remotePath\" && rm -f \"$b64Remote\"")
+            (r.output + r.errorOutput).trim()
+        }
+        val remoteSize = withReconnect { client ->
+            client.shell("wc -c < \"$remotePath\"").output.trim().toLongOrNull() ?: -1L
+        }
+        if (remoteSize != localFile.length()) {
+            throw IOException("Transfer incomplete ($remoteSize / ${localFile.length()} bytes). $decodeOut")
         }
     }
 
@@ -120,30 +165,16 @@ class AdbManager(private val context: Context) {
                     tempFile.outputStream().use { output -> input.copyTo(output) }
                 } ?: error("Cannot read selected APK")
 
+                val remoteTmp = "/data/local/tmp/$safeName"
                 try {
-                    // Always reconnect cleanly before large APK transfer to avoid Broken pipe / abort
-                    val host = lastHost ?: throw IOException("Not connected")
-                    val remoteTmp = "/data/local/tmp/$safeName"
-                    try {
-                        val client = openConnection(host, lastPort)
-                        client.push(tempFile, remoteTmp)
-                        val out = client.shell("pm install -r -t \"$remoteTmp\"").let {
-                            (it.output + it.errorOutput).trim()
-                        }
-                        runCatching { client.shell("rm -f \"$remoteTmp\"") }
-                        if (!out.contains("Success", ignoreCase = true)) {
-                            error(out.ifBlank { "Install failed" })
-                        }
-                    } catch (e: IOException) {
-                        val fresh = openConnection(host, lastPort)
-                        fresh.push(tempFile, remoteTmp)
-                        val out = fresh.shell("pm install -r -t \"$remoteTmp\"").let {
-                            (it.output + it.errorOutput).trim()
-                        }
-                        runCatching { fresh.shell("rm -f \"$remoteTmp\"") }
-                        if (!out.contains("Success", ignoreCase = true)) {
-                            error(out.ifBlank { "Install failed" })
-                        }
+                    pushFileReliable(tempFile, remoteTmp)
+                    val out = withReconnect { client ->
+                        val r = client.shell("pm install -r -t \"$remoteTmp\"")
+                        (r.output + r.errorOutput).trim()
+                    }
+                    runCatching { withReconnect { it.shell("rm -f \"$remoteTmp\"") } }
+                    if (!out.contains("Success", ignoreCase = true)) {
+                        error(out.ifBlank { "Install failed" })
                     }
                     fileName
                 } finally {
@@ -182,15 +213,14 @@ class AdbManager(private val context: Context) {
         mutex.withLock {
             runCatching {
                 val fileName = resolveFileName(uri) ?: "upload.bin"
-                val tempFile = File(context.cacheDir, fileName)
+                val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                val tempFile = File(context.cacheDir, safeName)
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     tempFile.outputStream().use { output -> input.copyTo(output) }
                 } ?: error("Cannot read selected file")
-                val target = if (remoteDir.endsWith("/")) "$remoteDir$fileName" else "$remoteDir/$fileName"
+                val target = if (remoteDir.endsWith("/")) "$remoteDir$safeName" else "$remoteDir/$safeName"
                 try {
-                    withReconnect { client ->
-                        client.push(tempFile, target)
-                    }
+                    pushFileReliable(tempFile, target)
                     target
                 } finally {
                     tempFile.delete()
