@@ -356,7 +356,7 @@ private fun TopControlBar(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f)
-                .padding(start = 8.dp)
+                .padding(start = 18.dp)
         )
 
         Row(
@@ -429,27 +429,27 @@ private fun TopControlBar(
                 }
             }
 
-            // Dark / Papyrus theme toggle
-            Row(
+            // Single button theme toggle: tap once for Dark / Papyrus (sun/moon icon)
+            val isDark = themeMode == AppThemeMode.DARK
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50))
-                    .padding(3.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .size(34.dp)
+                    .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, CircleShape)
+                    .clip(CircleShape)
+                    .clickable {
+                        onSelectTheme(if (isDark) AppThemeMode.PAPYRUS else AppThemeMode.DARK)
+                    }
             ) {
-                ThemeChip(
-                    icon = Icons.Rounded.DarkMode,
-                    contentDescription = "Dark",
-                    selected = themeMode == AppThemeMode.DARK,
-                    onClick = { onSelectTheme(AppThemeMode.DARK) }
-                )
-                ThemeChip(
-                    icon = Icons.Rounded.MenuBook,
-                    contentDescription = "Papyrus",
-                    selected = themeMode == AppThemeMode.PAPYRUS,
-                    onClick = { onSelectTheme(AppThemeMode.PAPYRUS) }
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                        contentDescription = if (isDark) "Papyrus" else "Dark",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
     }
