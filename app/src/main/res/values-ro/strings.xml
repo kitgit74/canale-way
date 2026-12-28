@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Canale Way</string>
+    <string name="status_connected">ADB OK</string>
+    <string name="status_disconnected">Deconectat</string>
+    <string name="status_connecting">Se conectează…</string>
+    <string name="ip_hint">IP:port sau IP ZeroTier</string>
+    <string name="connect_btn">Conect.</string>
+    <string name="disconnect_btn">Deconect.</string>
+    <string name="otg_hint">Conectează cablul USB OTG și autorizează depanarea USB pe dispozitiv.</string>
+    <string name="tile_install">Instalează</string>
+    <string name="tile_install_sub">APK / APKS</string>
+    <string name="tile_apps">Aplicații</string>
+    <string name="tile_apps_sub">Șterge / Oprește</string>
+    <string name="tile_files">Fișiere</string>
+    <string name="tile_files_sub">Copiere / Push</string>
+    <string name="tile_shell">ADB Shell</string>
+    <string name="tile_shell_sub">Comenzi</string>
+    <string name="saved_devices">Dispozitive salvate</string>
+    <string name="tab_home">Acasă</string>
+    <string name="tab_apps">Aplicații</string>
+    <string name="tab_files">Fișiere</string>
+    <string name="tab_shell">Shell</string>
+    <string name="btn_stop">Oprește</string>
+    <string name="btn_remove">Șterge</string>
+    <string name="btn_refresh">Reîmprosp.</string>
+    <string name="btn_push">Încarcă</string>
+    <string name="btn_send">Trimite</string>
+    <string name="shell_hint">Introdu comanda ADB…</string>
+    <string name="no_device">Niciun dispozitiv conectat</string>
+</resources>
