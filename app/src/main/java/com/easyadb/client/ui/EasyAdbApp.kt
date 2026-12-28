@@ -1,0 +1,719 @@
+package com.easyadb.client.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.easyadb.client.model.*
+
+@Composable
+fun EasyAdbApp(vm: MainViewModel = viewModel()) {
+    val state by vm.state.collectAsState()
+    val s = remember(state.language) { stringsFor(state.language) }
+
+    val apkPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) vm.installApk(uri) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) vm.pushFile(uri) }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp
+            ) {
+                val items = listOf(
+                    Triple(AppTab.HOME, s.tabHome, Icons.Rounded.Dashboard),
+                    Triple(AppTab.APPS, s.tabApps, Icons.Rounded.Apps),
+                    Triple(AppTab.FILES, s.tabFiles, Icons.Rounded.Folder),
+                    Triple(AppTab.SHELL, s.tabShell, Icons.Rounded.Terminal),
+                )
+                items.forEach { (tab, label, icon) ->
+                    NavigationBarItem(
+                        selected = state.currentTab == tab,
+                        onClick = { vm.setTab(tab) },
+                        icon = { Icon(icon, contentDescription = label) },
+                        label = { Text(label, maxLines = 1) }
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp)
+        ) {
+            Spacer(Modifier.height(10.dp))
+
+            // Top bar: App title + single Language Dropdown (IT / MD / UA) + Wi-Fi/OTG toggle
+            TopControlBar(
+                title = s.appTitle,
+                language = state.language,
+                mode = state.mode,
+                s = s,
+                onSelectLanguage = vm::setLanguage,
+                onSelectMode = vm::setMode,
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            // Connection Card with IP:port input (Wi-Fi) or OTG info
+            ConnectionCard(
+                state = state,
+                s = s,
+                onIpChange = vm::setIpInput,
+                onConnect = vm::connect,
+                onDisconnect = vm::disconnect,
+            )
+
+            if (!state.statusMessage.isNullOrBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = state.statusMessage!!,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // Main Content by Tab
+            Box(modifier = Modifier.weight(1f)) {
+                when (state.currentTab) {
+                    AppTab.HOME -> HomeTilesScreen(
+                        state = state,
+                        s = s,
+                        onInstallApk = { apkPicker.launch(arrayOf("*/*")) },
+                        onOpenTab = vm::setTab,
+                        onSelectDevice = vm::selectSavedDevice,
+                    )
+                    AppTab.APPS -> AppsScreen(
+                        state = state,
+                        s = s,
+                        onToggleUserOnly = vm::toggleUserAppsOnly,
+                        onRefresh = vm::refreshApps,
+                        onStop = vm::stopApp,
+                        onUninstall = vm::uninstallApp,
+                    )
+                    AppTab.FILES -> FilesScreen(
+                        state = state,
+                        s = s,
+                        onOpenDir = vm::loadFiles,
+                        onNavigateUp = vm::navigateUp,
+                        onPushFile = { filePicker.launch(arrayOf("*/*")) },
+                    )
+                    AppTab.SHELL -> ShellScreen(
+                        state = state,
+                        s = s,
+                        onInputChange = vm::setShellInput,
+                        onRun = { vm.runShellCommand() },
+                        onQuickCmd = { vm.runShellCommand(it) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopControlBar(
+    title: String,
+    language: AppLanguage,
+    mode: ConnectionMode,
+    s: UiStrings,
+    onSelectLanguage: (AppLanguage) -> Unit,
+    onSelectMode: (ConnectionMode) -> Unit,
+) {
+    var langExpanded by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+        )
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Single compact language switcher button -> dropdown with IT, MD, UA
+            Box {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(50))
+                        .clickable { langExpanded = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Language,
+                            contentDescription = s.languageMenuTitle,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = language.badge,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Icon(
+                            Icons.Rounded.ArrowDropDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = langExpanded,
+                    onDismissRequest = { langExpanded = false }
+                ) {
+                    AppLanguage.entries.forEach { lang ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "${lang.badge} — ${lang.fullName}",
+                                    fontWeight = if (lang == language) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            leadingIcon = {
+                                if (lang == language) {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            },
+                            onClick = {
+                                onSelectLanguage(lang)
+                                langExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Wi-Fi / OTG compact toggle
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50))
+                    .padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ModeChip(s.wifiLabel, mode == ConnectionMode.WIFI) { onSelectMode(ConnectionMode.WIFI) }
+                ModeChip(s.otgLabel, mode == ConnectionMode.OTG) { onSelectMode(ConnectionMode.OTG) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun ConnectionCard(
+    state: MainUiState,
+    s: UiStrings,
+    onIpChange: (String) -> Unit,
+    onConnect: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    val dotColor = when {
+        state.isConnected -> Color(0xFF16A34A)
+        state.isConnecting -> Color(0xFFF59E0B)
+        else -> Color(0xFF9CA3AF)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(20.dp))
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(dotColor))
+                    Column {
+                        Text(
+                            text = if (state.isConnected) state.deviceModel else s.noDevice,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = when {
+                                state.isConnecting -> s.statusConnecting
+                                state.isConnected -> "${s.statusConnected} • ${state.ipInput}"
+                                else -> s.statusDisconnected
+                            },
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (state.isConnected) {
+                    TextButton(onClick = onDisconnect) {
+                        Text(s.disconnectBtn, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            if (state.mode == ConnectionMode.WIFI) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = state.ipInput,
+                        onValueChange = onIpChange,
+                        placeholder = { Text(s.ipHint, fontSize = 12.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        textStyle = LocalTextStyle.current.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = onConnect,
+                        enabled = !state.isConnecting,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Text(s.connectBtn, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+                }
+            } else {
+                Text(
+                    text = s.otgHint,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeTilesScreen(
+    state: MainUiState,
+    s: UiStrings,
+    onInstallApk: () -> Unit,
+    onOpenTab: (AppTab) -> Unit,
+    onSelectDevice: (SavedDevice) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 2x2 Quick Action Tiles (Variant 1)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ActionTile(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Rounded.InstallMobile,
+                title = s.tileInstall,
+                subtitle = s.tileInstallSub,
+                highlighted = true,
+                onClick = onInstallApk
+            )
+            ActionTile(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Rounded.Apps,
+                title = s.tileApps,
+                subtitle = s.tileAppsSub,
+                onClick = { onOpenTab(AppTab.APPS) }
+            )
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ActionTile(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Rounded.Folder,
+                title = s.tileFiles,
+                subtitle = s.tileFilesSub,
+                onClick = { onOpenTab(AppTab.FILES) }
+            )
+            ActionTile(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Rounded.Terminal,
+                title = s.tileShell,
+                subtitle = s.tileShellSub,
+                onClick = { onOpenTab(AppTab.SHELL) }
+            )
+        }
+
+        // Saved devices chips
+        Text(
+            text = s.savedDevices,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(state.savedDevices) { device ->
+                AssistChip(
+                    onClick = { onSelectDevice(device) },
+                    label = { Text(device.name, fontSize = 12.sp) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Tv, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                )
+            }
+        }
+
+        // Last APK info card
+        if (!state.lastApkName.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(s.lastApkLabel, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        state.lastApkName,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionTile(
+    modifier: Modifier = Modifier,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val bg = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
+    val fg = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    val subFg = if (highlighted) fg.copy(alpha = 0.82f) else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = bg,
+        tonalElevation = if (highlighted) 2.dp else 0.dp,
+        modifier = modifier
+            .height(116.dp)
+            .border(
+                width = if (highlighted) 0.dp else 1.dp,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(20.dp)
+            )
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Icon(icon, contentDescription = title, tint = fg, modifier = Modifier.size(28.dp))
+            Column {
+                Text(title, color = fg, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                Text(subtitle, color = subFg, fontSize = 12.sp, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppsScreen(
+    state: MainUiState,
+    s: UiStrings,
+    onToggleUserOnly: (Boolean) -> Unit,
+    onRefresh: () -> Unit,
+    onStop: (String) -> Unit,
+    onUninstall: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = state.userAppsOnly,
+                    onClick = { onToggleUserOnly(true) },
+                    label = { Text(s.userAppsOnly, fontSize = 12.sp) }
+                )
+                FilterChip(
+                    selected = !state.userAppsOnly,
+                    onClick = { onToggleUserOnly(false) },
+                    label = { Text(s.allApps, fontSize = 12.sp) }
+                )
+            }
+            TextButton(onClick = onRefresh) {
+                Text(s.btnRefresh, fontSize = 12.sp)
+            }
+        }
+
+        if (!state.isConnected) {
+            Text(s.noDevice, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.apps, key = { it.packageName }) { app ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = app.packageName,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(
+                                    onClick = { onStop(app.packageName) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(s.btnStop, fontSize = 12.sp)
+                                }
+                                TextButton(
+                                    onClick = { onUninstall(app.packageName) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(s.btnRemove, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilesScreen(
+    state: MainUiState,
+    s: UiStrings,
+    onOpenDir: (String) -> Unit,
+    onNavigateUp: () -> Unit,
+    onPushFile: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = state.currentDir,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onNavigateUp) { Text(s.btnBack, fontSize = 12.sp) }
+                Button(
+                    onClick = onPushFile,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(s.btnPush, fontSize = 12.sp)
+                }
+            }
+        }
+
+        if (!state.isConnected) {
+            Text(s.noDevice, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.files, key = { it.path }) { item ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+                            .clickable(enabled = item.isDirectory) { onOpenDir(item.path) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    if (item.isDirectory) Icons.Rounded.Folder else Icons.Rounded.InsertDriveFile,
+                                    contentDescription = null,
+                                    tint = if (item.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(item.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(
+                                text = if (item.isDirectory) s.folderLabel else item.sizeLabel,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShellScreen(
+    state: MainUiState,
+    s: UiStrings,
+    onInputChange: (String) -> Unit,
+    onRun: () -> Unit,
+    onQuickCmd: (String) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(listOf("df -h", "getprop ro.product.model", "pm list packages -3 | wc -l", "reboot")) { cmd ->
+                AssistChip(
+                    onClick = { onQuickCmd(cmd) },
+                    label = { Text(cmd, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                )
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
+        ) {
+            LazyColumn(modifier = Modifier.padding(12.dp)) {
+                item {
+                    Text(
+                        text = state.shellOutput,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = state.shellInput,
+                onValueChange = onInputChange,
+                placeholder = { Text(s.shellHint, fontSize = 12.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                modifier = Modifier.weight(1f)
+            )
+            Button(
+                onClick = onRun,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Text(s.btnSend, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
