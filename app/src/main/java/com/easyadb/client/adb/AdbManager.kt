@@ -229,6 +229,44 @@ class AdbManager(private val context: Context) {
         }
     }
 
+    suspend fun installApkFile(localFile: File, displayName: String): Result<String> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                val remoteTmp = "/data/local/tmp/$safeName"
+                try {
+                    pushFileReliable(localFile, remoteTmp)
+                    val out = withReconnect { client ->
+                        val r = client.shell("pm install -r -t \"$remoteTmp\"")
+                        (r.output + r.errorOutput).trim()
+                    }
+                    runCatching { withReconnect { it.shell("rm -f \"$remoteTmp\"") } }
+                    if (!out.contains("Success", ignoreCase = true)) {
+                        error(out.ifBlank { "Install failed" })
+                    }
+                    displayName
+                } finally {
+                    localFile.delete()
+                }
+            }
+        }
+    }
+
+    suspend fun pushLocalFile(localFile: File, remoteDir: String, displayName: String): Result<String> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                val target = if (remoteDir.endsWith("/")) "$remoteDir$safeName" else "$remoteDir/$safeName"
+                try {
+                    pushFileReliable(localFile, target)
+                    target
+                } finally {
+                    localFile.delete()
+                }
+            }
+        }
+    }
+
     suspend fun deleteFile(remotePath: String, isDirectory: Boolean): Result<String> = withContext(Dispatchers.IO) {
         mutex.withLock {
             runCatching {
