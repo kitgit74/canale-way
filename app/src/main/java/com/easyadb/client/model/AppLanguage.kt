@@ -57,6 +57,11 @@ data class UiStrings(
     val updateAvailablePrefix: String,
     val updateDownloadBtn: String,
     val versionLabel: String,
+    val confirmInstallTitle: String,
+    val confirmInstallBody: String,
+    val confirmYes: String,
+    val confirmCancel: String,
+    val installingApk: String,
 )
 
 fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
@@ -106,6 +111,11 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
         updateAvailablePrefix = "Nuova versione disponibile:",
         updateDownloadBtn = "Scarica APK",
         versionLabel = "Versione",
+        confirmInstallTitle = "Installare questo APK?",
+        confirmInstallBody = "File:",
+        confirmYes = "Sì, installa",
+        confirmCancel = "Annulla",
+        installingApk = "Installazione in corso…",
     )
 
     AppLanguage.MD -> UiStrings(
@@ -154,6 +164,11 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
         updateAvailablePrefix = "Versiune nouă disponibilă:",
         updateDownloadBtn = "Descarcă APK",
         versionLabel = "Versiune",
+        confirmInstallTitle = "Instalezi acest APK?",
+        confirmInstallBody = "Fișier:",
+        confirmYes = "Da, instalează",
+        confirmCancel = "Anulează",
+        installingApk = "Se instalează…",
     )
 
     AppLanguage.UA -> UiStrings(
@@ -202,5 +217,10 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
         updateAvailablePrefix = "Доступна нова версія:",
         updateDownloadBtn = "Завантажити APK",
         versionLabel = "Версія",
+        confirmInstallTitle = "Встановити цей APK?",
+        confirmInstallBody = "Файл:",
+        confirmYes = "Так, встановити",
+        confirmCancel = "Скасувати",
+        installingApk = "Встановлення…",
     )
 }
