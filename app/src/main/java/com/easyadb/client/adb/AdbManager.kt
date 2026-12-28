@@ -229,6 +229,18 @@ class AdbManager(private val context: Context) {
         }
     }
 
+    suspend fun deleteFile(remotePath: String, isDirectory: Boolean): Result<String> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                val flag = if (isDirectory) "-rf" else "-f"
+                withReconnect { client ->
+                    val r = client.shell("rm $flag \"$remotePath\"")
+                    (r.output + r.errorOutput).trim()
+                }
+            }
+        }
+    }
+
     private fun resolveFileName(uri: Uri): String? {
         return context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
