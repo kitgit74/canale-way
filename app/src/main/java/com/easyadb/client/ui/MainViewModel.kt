@@ -392,7 +392,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         viewModelScope.launch {
-            val dl = GoogleDriveClient.downloadFile(getApplication(), item)
+            val dl = GoogleDriveClient.downloadFile(getApplication(), item) { pct ->
+                _state.update { it.copy(statusMessage = "${s.driveDownloading} ${item.name} ($pct%)") }
+            }
             dl.onFailure { err ->
                 _state.update {
                     it.copy(
