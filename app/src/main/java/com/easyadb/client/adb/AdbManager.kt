@@ -140,7 +140,7 @@ class AdbManager(private val context: Context) {
     suspend fun uninstall(packageName: String): Result<String> = withContext(Dispatchers.IO) {
         mutex.withLock {
             runCatching {
-                val (_, out) = runForTarget("uninstall", packageName, timeoutSec = 30)
+                val (_, out) = runForTarget("shell", "pm uninstall $packageName", timeoutSec = 30)
                 out.ifBlank { "OK" }
             }
         }
@@ -181,11 +181,21 @@ class AdbManager(private val context: Context) {
     }
 
     private fun installWithNativeAdb(localFile: File, displayName: String): String {
-        val (code, out) = runForTarget("install", "-r", "-t", localFile.absolutePath, timeoutSec = 300)
-        if (code == 0 || out.contains("Success", ignoreCase = true)) {
+        val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val remoteTmp = "/data/local/tmp/$safeName"
+
+        val (pushCode, pushOut) = runForTarget("push", localFile.absolutePath, remoteTmp, timeoutSec = 300)
+        if (pushCode != 0) {
+            error("Push failed: ${pushOut.ifBlank { "exit $pushCode" }}")
+        }
+
+        val (installCode, installOut) = runForTarget("shell", "pm install -r -t \"$remoteTmp\"", timeoutSec = 180)
+        runCatching { runForTarget("shell", "rm -f \"$remoteTmp\"", timeoutSec = 15) }
+
+        if (installCode == 0 && installOut.contains("Success", ignoreCase = true)) {
             return displayName
         }
-        error(out.ifBlank { "Install failed (exit $code)" })
+        error(installOut.ifBlank { "Install failed (exit $installCode)" })
     }
 
     suspend fun listFiles(dirPath: String): Result<List<RemoteFile>> = withContext(Dispatchers.IO) {
