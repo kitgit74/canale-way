@@ -55,7 +55,7 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
-    ) { uri -> if (uri != null) vm.pushFile(uri) }
+    ) { uri -> if (uri != null) vm.requestUploadFile(uri) }
 
     if (state.pendingApkUri != null && state.pendingApkName != null) {
         AlertDialog(
@@ -80,6 +80,41 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
             },
             dismissButton = {
                 TextButton(onClick = vm::cancelInstallApk) {
+                    Text(s.confirmCancel)
+                }
+            }
+        )
+    }
+
+    if (state.pendingUploadUri != null && state.pendingUploadName != null) {
+        AlertDialog(
+            onDismissRequest = vm::cancelUploadFile,
+            title = { Text(s.confirmUploadTitle, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${s.confirmInstallBody} ${state.pendingUploadName}")
+                    Text(
+                        text = "→ ${state.currentDir}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!state.isConnected) {
+                        Text(
+                            text = s.noDevice,
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = vm::confirmUploadFile) {
+                    Text(s.confirmUploadYes)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = vm::cancelUploadFile) {
                     Text(s.confirmCancel)
                 }
             }
@@ -154,7 +189,7 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
                 onDisconnect = vm::disconnect,
             )
 
-            if (state.isInstallingApk) {
+            if (state.isInstallingApk || state.isUploadingFile) {
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
