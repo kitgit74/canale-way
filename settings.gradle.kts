@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "CanaleWay"
+rootProject.name = "Vladuska"
 include(":app")
