@@ -5,201 +5,72 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.easyadb.client.model.RemoteApp
 import com.easyadb.client.model.RemoteFile
-import dadb.AdbKeyPair
-import dadb.Dadb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileInputStream
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import java.util.concurrent.TimeUnit
 
+/**
+ * Native Google AOSP `adb` binary wrapper (exact same engine as adbLink).
+ * Executes `libadb.so` extracted into applicationInfo.nativeLibraryDir.
+ */
 class AdbManager(private val context: Context) {
 
     private val mutex = Mutex()
-    private var dadb: Dadb? = null
-    private var lastHost: String? = null
-    private var lastPort: Int = 5555
+    private var targetSerial: String? = null
 
     val isConnected: Boolean
-        get() = dadb != null
+        get() = targetSerial != null
 
-    private fun loadOrCreateKeyPair(): AdbKeyPair {
-        val dir = File(context.filesDir, "adb").apply { mkdirs() }
-        val priv = File(dir, "adbkey")
-        val pub = File(dir, "adbkey.pub")
-        if (!priv.exists() || !pub.exists()) {
-            AdbKeyPair.generate(priv, pub)
+    private val adbBinary: File by lazy {
+        File(context.applicationInfo.nativeLibraryDir, "libadb.so")
+    }
+
+    private fun runAdb(vararg args: String, timeoutSec: Long = 180): Pair<Int, String> {
+        if (!adbBinary.exists()) {
+            throw IOException("Native ADB binary missing at ${adbBinary.absolutePath}")
         }
-        return AdbKeyPair.read(priv, pub)
-    }
+        val cmd = listOf(adbBinary.absolutePath) + args
+        val pb = ProcessBuilder(cmd)
+            .redirectErrorStream(true)
+        val env = pb.environment()
+        env["HOME"] = context.filesDir.absolutePath
+        env["TMPDIR"] = context.cacheDir.absolutePath
+        env["ADB_VENDOR_KEYS"] = File(context.filesDir, ".android").absolutePath
 
-    private fun openConnection(host: String, port: Int): Dadb {
-        runCatching { dadb?.close() }
-        val client = Dadb.create(host, port, loadOrCreateKeyPair())
-        dadb = client
-        lastHost = host
-        lastPort = port
-        return client
-    }
+        File(context.filesDir, ".android").mkdirs()
 
-    private fun <T> withReconnect(block: (Dadb) -> T): T {
-        val host = lastHost ?: throw IOException("Not connected")
-        val current = dadb ?: openConnection(host, lastPort)
-        return try {
-            block(current)
-        } catch (e: IOException) {
-            val fresh = openConnection(host, lastPort)
-            block(fresh)
-        }
-    }
-
-    private fun intLe(value: Int): ByteArray =
-        ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(value).array()
-
-    private fun readIntLe(bytes: ByteArray): Int =
-        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).int
-
-    /**
-     * Official ADB sync SEND protocol using small 8 KB DATA chunks and
-     * explicitly waiting for adbd's 8-byte OKAY/FAIL ack before QUIT.
-     * Fixes Broken pipe and Size mismatch on Amazon Fire TV (AFTMM / Fire OS 6).
-     */
-    private fun adbSyncSend(client: Dadb, localFile: File, remotePath: String, chunkSize: Int) {
-        val pathAndMode = "$remotePath,33188".toByteArray(Charsets.UTF_8) // 0100644
-        val mtime = (localFile.lastModified() / 1000L).toInt()
-
-        client.open("sync:").use { stream ->
-            val sink = stream.sink
-            val source = stream.source
-
-            // SEND header + path,mode
-            sink.write("SEND".toByteArray(Charsets.US_ASCII))
-            sink.write(intLe(pathAndMode.size))
-            sink.write(pathAndMode)
-            sink.flush()
-
-            // DATA chunks
-            val buffer = ByteArray(chunkSize)
-            FileInputStream(localFile).use { input ->
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    sink.write("DATA".toByteArray(Charsets.US_ASCII))
-                    sink.write(intLe(read))
-                    sink.write(buffer, 0, read)
-                    sink.flush()
+        val process = pb.start()
+        val outputBuf = StringBuilder()
+        val readerThread = Thread {
+            runCatching {
+                process.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        if (outputBuf.length < 32_000) {
+                            outputBuf.appendLine(line)
+                        }
+                    }
                 }
             }
-
-            // DONE + mtime
-            sink.write("DONE".toByteArray(Charsets.US_ASCII))
-            sink.write(intLe(mtime))
-            sink.flush()
-
-            // Wait for adbd's OKAY / FAIL response (ensures 100% flushed to disk!)
-            val statusBytes = source.readByteArray(4)
-            val status = String(statusBytes, Charsets.US_ASCII)
-            val lenBytes = source.readByteArray(4)
-            val msgLen = readIntLe(lenBytes)
-            if (status != "OKAY") {
-                val msg = if (msgLen in 1..4096) {
-                    String(source.readByteArray(msgLen.toLong()), Charsets.UTF_8)
-                } else ""
-                throw IOException("SYNC $status: $msg")
-            }
-
-            // Clean QUIT
-            runCatching {
-                sink.write("QUIT".toByteArray(Charsets.US_ASCII))
-                sink.write(intLe(0))
-                sink.flush()
-            }
         }
+        readerThread.start()
+
+        val finished = process.waitFor(timeoutSec, TimeUnit.SECONDS)
+        if (!finished) {
+            process.destroyForcibly()
+            readerThread.join(1000)
+            throw IOException("ADB timeout after ${timeoutSec}s")
+        }
+        readerThread.join(2000)
+        return process.exitValue() to outputBuf.toString().trim()
     }
 
-    private fun pushFileReliable(localFile: File, remotePath: String) {
-        val host = lastHost ?: throw IOException("Not connected")
-        val errors = mutableListOf<String>()
-
-        // Strategy 1: Custom ADB sync SEND with 8 KB chunks + OKAY ack
-        try {
-            val client = openConnection(host, lastPort)
-            adbSyncSend(client, localFile, remotePath, chunkSize = 8 * 1024)
-            return
-        } catch (e: Throwable) {
-            errors.add("sync8k: ${e.message}")
-        }
-
-        // Strategy 2: Even smaller 4 KB chunks (for very strict Wi-Fi / Fire OS buffers)
-        try {
-            val client = openConnection(host, lastPort)
-            adbSyncSend(client, localFile, remotePath, chunkSize = 4 * 1024)
-            return
-        } catch (e: Throwable) {
-            errors.add("sync4k: ${e.message}")
-        }
-
-        // Strategy 3: Native dadb.push
-        try {
-            val client = openConnection(host, lastPort)
-            client.push(localFile, remotePath)
-            return
-        } catch (e: Throwable) {
-            errors.add("dadb: ${e.message}")
-        }
-
-        throw IOException("Push failed (${errors.joinToString("; ")})")
-    }
-
-    private fun installApkReliable(localFile: File, displayName: String): String {
-        val host = lastHost ?: throw IOException("Not connected")
-        val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val errors = mutableListOf<String>()
-
-        // Strategy 1: Upload to /data/local/tmp via 8KB/4KB ADB sync + OKAY ack, then pm install -r -t
-        val remoteTmp = "/data/local/tmp/$safeName"
-        try {
-            pushFileReliable(localFile, remoteTmp)
-            val out = withReconnect { client ->
-                val r = client.shell("pm install -r -t \"$remoteTmp\"")
-                (r.output + r.errorOutput).trim()
-            }
-            runCatching { withReconnect { it.shell("rm -f \"$remoteTmp\"") } }
-            if (out.contains("Success", ignoreCase = true)) return displayName
-            errors.add("tmp: ${out.ifBlank { "no output" }}")
-        } catch (e: Throwable) {
-            runCatching { withReconnect { it.shell("rm -f \"$remoteTmp\"") } }
-            errors.add("tmp: ${e.message}")
-        }
-
-        // Strategy 2: Upload to /sdcard/Download via 8KB/4KB ADB sync + OKAY ack, then pm install -r -t
-        val remoteSd = "/sdcard/Download/$safeName"
-        try {
-            pushFileReliable(localFile, remoteSd)
-            val out = withReconnect { client ->
-                val r = client.shell("pm install -r -t \"$remoteSd\"")
-                (r.output + r.errorOutput).trim()
-            }
-            if (out.contains("Success", ignoreCase = true)) return displayName
-            errors.add("sd: ${out.ifBlank { "no output" }}")
-        } catch (e: Throwable) {
-            errors.add("sd: ${e.message}")
-        }
-
-        // Strategy 3: Native dadb.install
-        try {
-            val client = openConnection(host, lastPort)
-            client.install(localFile)
-            return displayName
-        } catch (e: Throwable) {
-            errors.add("stream: ${e.message}")
-        }
-
-        error(errors.joinToString(" | "))
+    private fun runForTarget(vararg args: String, timeoutSec: Long = 180): Pair<Int, String> {
+        val serial = targetSerial ?: throw IOException("Not connected")
+        return runAdb("-s", serial, *args, timeoutSec = timeoutSec)
     }
 
     suspend fun connect(rawAddress: String): Result<String> = withContext(Dispatchers.IO) {
@@ -210,26 +81,40 @@ class AdbManager(private val context: Context) {
                 val host = parts[0].trim()
                 val port = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 5555
                 require(host.isNotBlank()) { "IP address is empty" }
+                val serial = "$host:$port"
 
-                val client = openConnection(host, port)
-                client.shell("getprop ro.product.model").output.trim().ifBlank { host }
+                val (_, out) = runAdb("connect", serial, timeoutSec = 25)
+                if (out.contains("failed", ignoreCase = true) ||
+                    out.contains("cannot connect", ignoreCase = true) ||
+                    out.contains("unable to connect", ignoreCase = true)
+                ) {
+                    error(out)
+                }
+
+                targetSerial = serial
+                val (code, modelOut) = runForTarget("shell", "getprop ro.product.model", timeoutSec = 15)
+                if (code != 0) {
+                    targetSerial = null
+                    error(modelOut.ifBlank { out.ifBlank { "Device did not respond" } })
+                }
+                modelOut.trim().ifBlank { host }
             }
         }
     }
 
     fun disconnect() {
-        runCatching { dadb?.close() }
-        dadb = null
-        lastHost = null
+        val serial = targetSerial
+        targetSerial = null
+        if (serial != null) {
+            runCatching { runAdb("disconnect", serial, timeoutSec = 5) }
+        }
     }
 
     suspend fun shell(command: String): Result<String> = withContext(Dispatchers.IO) {
         mutex.withLock {
             runCatching {
-                withReconnect { client ->
-                    val resp = client.shell(command)
-                    (resp.output + resp.errorOutput).trim()
-                }
+                val (_, out) = runForTarget("shell", command, timeoutSec = 60)
+                out
             }
         }
     }
@@ -237,16 +122,14 @@ class AdbManager(private val context: Context) {
     suspend fun listPackages(userOnly: Boolean): Result<List<RemoteApp>> = withContext(Dispatchers.IO) {
         mutex.withLock {
             runCatching {
-                withReconnect { client ->
-                    val cmd = if (userOnly) "pm list packages -3" else "pm list packages"
-                    client.shell(cmd).output
-                        .lineSequence()
-                        .map { it.removePrefix("package:").trim() }
-                        .filter { it.isNotBlank() }
-                        .sorted()
-                        .map { RemoteApp(it) }
-                        .toList()
-                }
+                val cmd = if (userOnly) "pm list packages -3" else "pm list packages"
+                val (_, out) = runForTarget("shell", cmd, timeoutSec = 30)
+                out.lineSequence()
+                    .map { it.removePrefix("package:").trim() }
+                    .filter { it.isNotBlank() && !it.startsWith("*") }
+                    .sorted()
+                    .map { RemoteApp(it) }
+                    .toList()
             }
         }
     }
@@ -254,8 +137,14 @@ class AdbManager(private val context: Context) {
     suspend fun forceStop(packageName: String): Result<String> =
         shell("am force-stop $packageName")
 
-    suspend fun uninstall(packageName: String): Result<String> =
-        shell("pm uninstall $packageName")
+    suspend fun uninstall(packageName: String): Result<String> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                val (_, out) = runForTarget("uninstall", packageName, timeoutSec = 30)
+                out.ifBlank { "OK" }
+            }
+        }
+    }
 
     suspend fun installApk(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
         mutex.withLock {
@@ -268,7 +157,7 @@ class AdbManager(private val context: Context) {
                 } ?: error("Cannot read selected APK")
                 if (tempFile.length() == 0L) error("Selected APK is empty")
                 try {
-                    installApkReliable(tempFile, fileName)
+                    installWithNativeAdb(tempFile, fileName)
                 } finally {
                     tempFile.delete()
                 }
@@ -283,7 +172,7 @@ class AdbManager(private val context: Context) {
                     error("Downloaded APK file is empty")
                 }
                 try {
-                    installApkReliable(localFile, displayName)
+                    installWithNativeAdb(localFile, displayName)
                 } finally {
                     localFile.delete()
                 }
@@ -291,27 +180,33 @@ class AdbManager(private val context: Context) {
         }
     }
 
+    private fun installWithNativeAdb(localFile: File, displayName: String): String {
+        val (code, out) = runForTarget("install", "-r", "-t", localFile.absolutePath, timeoutSec = 300)
+        if (code == 0 || out.contains("Success", ignoreCase = true)) {
+            return displayName
+        }
+        error(out.ifBlank { "Install failed (exit $code)" })
+    }
+
     suspend fun listFiles(dirPath: String): Result<List<RemoteFile>> = withContext(Dispatchers.IO) {
         mutex.withLock {
             runCatching {
-                withReconnect { client ->
-                    val safePath = dirPath.ifBlank { "/sdcard" }
-                    val out = client.shell("ls -la \"$safePath\"").output
-                    val items = mutableListOf<RemoteFile>()
-                    out.lineSequence().forEach { line ->
-                        val trimmed = line.trim()
-                        if (trimmed.isEmpty() || trimmed.startsWith("total ")) return@forEach
-                        val isDir = trimmed.startsWith("d")
-                        val tokens = trimmed.split(Regex("\\s+"))
-                        if (tokens.size < 6) return@forEach
-                        val name = tokens.last()
-                        if (name == "." || name == "..") return@forEach
-                        val size = if (isDir) "" else tokens.getOrNull(4).orEmpty()
-                        val fullPath = if (safePath.endsWith("/")) "$safePath$name" else "$safePath/$name"
-                        items.add(RemoteFile(name = name, path = fullPath, isDirectory = isDir, sizeLabel = size))
-                    }
-                    items.sortedWith(compareByDescending<RemoteFile> { it.isDirectory }.thenBy { it.name.lowercase() })
+                val safePath = dirPath.ifBlank { "/sdcard" }
+                val (_, out) = runForTarget("shell", "ls -la \"$safePath\"", timeoutSec = 25)
+                val items = mutableListOf<RemoteFile>()
+                out.lineSequence().forEach { line ->
+                    val trimmed = line.trim()
+                    if (trimmed.isEmpty() || trimmed.startsWith("total ")) return@forEach
+                    val isDir = trimmed.startsWith("d")
+                    val tokens = trimmed.split(Regex("\\s+"))
+                    if (tokens.size < 6) return@forEach
+                    val name = tokens.last()
+                    if (name == "." || name == "..") return@forEach
+                    val size = if (isDir) "" else tokens.getOrNull(4).orEmpty()
+                    val fullPath = if (safePath.endsWith("/")) "$safePath$name" else "$safePath/$name"
+                    items.add(RemoteFile(name = name, path = fullPath, isDirectory = isDir, sizeLabel = size))
                 }
+                items.sortedWith(compareByDescending<RemoteFile> { it.isDirectory }.thenBy { it.name.lowercase() })
             }
         }
     }
@@ -327,7 +222,8 @@ class AdbManager(private val context: Context) {
                 } ?: error("Cannot read selected file")
                 val target = if (remoteDir.endsWith("/")) "$remoteDir$safeName" else "$remoteDir/$safeName"
                 try {
-                    pushFileReliable(tempFile, target)
+                    val (code, out) = runForTarget("push", tempFile.absolutePath, target, timeoutSec = 300)
+                    if (code != 0) error(out.ifBlank { "Push failed (exit $code)" })
                     target
                 } finally {
                     tempFile.delete()
@@ -342,7 +238,8 @@ class AdbManager(private val context: Context) {
                 val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
                 val target = if (remoteDir.endsWith("/")) "$remoteDir$safeName" else "$remoteDir/$safeName"
                 try {
-                    pushFileReliable(localFile, target)
+                    val (code, out) = runForTarget("push", localFile.absolutePath, target, timeoutSec = 300)
+                    if (code != 0) error(out.ifBlank { "Push failed (exit $code)" })
                     target
                 } finally {
                     localFile.delete()
@@ -355,10 +252,8 @@ class AdbManager(private val context: Context) {
         mutex.withLock {
             runCatching {
                 val flag = if (isDirectory) "-rf" else "-f"
-                withReconnect { client ->
-                    val r = client.shell("rm $flag \"$remotePath\"")
-                    (r.output + r.errorOutput).trim()
-                }
+                val (_, out) = runForTarget("shell", "rm $flag \"$remotePath\"", timeoutSec = 30)
+                out
             }
         }
     }
