@@ -7,11 +7,16 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.easyadb.client.adb.AdbManager
 import com.easyadb.client.model.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 data class MainUiState(
     val language: AppLanguage = AppLanguage.IT,
@@ -33,6 +38,9 @@ data class MainUiState(
     val files: List<RemoteFile> = emptyList(),
     val shellInput: String = "",
     val shellOutput: String = "$ adb ready",
+    val isCheckingUpdate: Boolean = false,
+    val latestVersion: String? = null,
+    val latestApkUrl: String = "https://github.com/kitgit74/canale-way/releases/latest/download/app-debug.apk",
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -212,6 +220,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(shellOutput = "$ $cmd\nERR: ${err.message}\n\n${it.shellOutput}".take(4000))
                     }
                 }
+        }
+    }
+
+    fun checkForUpdates(currentVersion: String, onOpenUrl: (String) -> Unit) {
+        val s = stringsFor(_state.value.language)
+        _state.update { it.copy(isCheckingUpdate = true, statusMessage = s.updateChecking) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val conn = (URL("https://api.github.com/repos/kitgit74/canale-way/releases/latest")
+                        .openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        setRequestProperty("Accept", "application/vnd.github+json")
+                    }
+                    try {
+                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                        val json = JSONObject(body)
+                        val tag = json.optString("tag_name").removePrefix("v").trim()
+                        var downloadUrl = "https://github.com/kitgit74/canale-way/releases/latest/download/app-debug.apk"
+                        val assets = json.optJSONArray("assets")
+                        if (assets != null) {
+                            for (i in 0 until assets.length()) {
+                                val asset = assets.getJSONObject(i)
+                                if (asset.optString("name").endsWith(".apk")) {
+                                    downloadUrl = asset.optString("browser_download_url", downloadUrl)
+                                    break
+                                }
+                            }
+                        }
+                        Pair(tag, downloadUrl)
+                    } finally {
+                        conn.disconnect()
+                    }
+                }
+            }
+
+            result.onSuccess { (tag, url) ->
+                val isNewer = tag.isNotBlank() && tag != currentVersion
+                _state.update {
+                    it.copy(
+                        isCheckingUpdate = false,
+                        latestVersion = tag.ifBlank { null },
+                        latestApkUrl = url,
+                        statusMessage = if (isNewer) "${s.updateAvailablePrefix} v$tag" else "${s.updateUpToDate} (v$currentVersion)"
+                    )
+                }
+                onOpenUrl(url)
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isCheckingUpdate = false,
+                        statusMessage = "${s.errorPrefix} ${err.message}"
+                    )
+                }
+                onOpenUrl(_state.value.latestApkUrl)
+            }
         }
     }
 
