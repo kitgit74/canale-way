@@ -2,7 +2,7 @@ package com.easyadb.client.model
 
 enum class ConnectionMode { WIFI, OTG }
 
-enum class AppTab { HOME, APPS, FILES, SHELL }
+enum class AppTab { HOME, APPS, FILES, DRIVE, SHELL }
 
 data class SavedDevice(
     val name: String,
