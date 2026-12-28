@@ -56,70 +56,81 @@ class AdbManager(private val context: Context) {
     }
 
     /**
-     * Pushes a local file with 2 reliable strategies:
-     * 1) Native ADB sync push (fresh connection).
-     * 2) Single-stream raw shell write (`cat > path` via open("shell:...")),
-     *    avoiding both Broken pipe in sync: and slow per-chunk shell round-trips.
+     * Pushes a local file using:
+     * 1) Raw binary ADB `exec:cat > path` (NO PTY corruption, waits for EOF flush!)
+     * 2) Fallback: native `dadb.push` (sync:)
      */
     private fun pushFileReliable(localFile: File, remotePath: String) {
         val host = lastHost ?: throw IOException("Not connected")
-        var syncError: Throwable? = null
-        try {
-            val client = openConnection(host, lastPort)
-            client.push(localFile, remotePath)
-            return
-        } catch (e: Throwable) {
-            syncError = e
-        }
+        val expectedSize = localFile.length()
+        val errors = mutableListOf<String>()
 
-        // Strategy 2: single streaming shell write (64 KB buffer)
+        // Strategy 1: raw binary exec stream (works reliably on Fire TV AFTMM and Android TV)
         try {
             val client = openConnection(host, lastPort)
             client.shell("rm -f \"$remotePath\"")
-            client.open("shell:cat > \"$remotePath\"").use { stream ->
-                val sink = stream.sink
-                val buffer = ByteArray(64 * 1024)
+            client.open("exec:cat > \"$remotePath\"").use { stream ->
+                val buffer = ByteArray(32 * 1024)
                 FileInputStream(localFile).use { input ->
                     while (true) {
                         val read = input.read(buffer)
                         if (read <= 0) break
-                        sink.write(buffer, 0, read)
+                        stream.sink.write(buffer, 0, read)
+                        stream.sink.flush()
                     }
-                    sink.flush()
                 }
+                runCatching { stream.sink.close() }
+                // Wait briefly for remote cat process to flush all bytes to flash
+                Thread.sleep(600)
             }
-            val remoteSize = withReconnect { c ->
-                c.shell("wc -c < \"$remotePath\"").output.trim().toLongOrNull() ?: -1L
-            }
-            if (remoteSize != localFile.length()) {
-                throw IOException("Size mismatch ($remoteSize / ${localFile.length()}). sync: ${syncError?.message}")
-            }
+            val remoteSize = waitForSize(remotePath, expectedSize)
+            if (remoteSize == expectedSize) return
+            errors.add("exec size $remoteSize/$expectedSize")
         } catch (e: Throwable) {
-            throw IOException("Push failed: ${e.message} (sync: ${syncError?.message})", e)
+            errors.add("exec: ${e.message}")
         }
+
+        // Strategy 2: native dadb sync push
+        try {
+            val client = openConnection(host, lastPort)
+            client.push(localFile, remotePath)
+            val remoteSize = waitForSize(remotePath, expectedSize)
+            if (remoteSize == expectedSize) return
+            errors.add("sync size $remoteSize/$expectedSize")
+        } catch (e: Throwable) {
+            errors.add("sync: ${e.message}")
+        }
+
+        throw IOException("Push failed (${errors.joinToString("; ")})")
+    }
+
+    private fun waitForSize(remotePath: String, expected: Long): Long {
+        var lastSize = -1L
+        repeat(4) { attempt ->
+            val size = runCatching {
+                withReconnect { c ->
+                    c.shell("wc -c < \"$remotePath\"").output.trim().toLongOrNull() ?: -1L
+                }
+            }.getOrDefault(-1L)
+            lastSize = size
+            if (size == expected) return size
+            if (attempt < 3) Thread.sleep(500)
+        }
+        return lastSize
     }
 
     /**
-     * Installs an APK with 3 reliable strategies:
-     * 1) Push to /data/local/tmp + pm install -r -t
-     * 2) Native dadb.install(file) (cmd package install -S)
-     * 3) Push to /sdcard/Download + pm install -r -t
+     * Installs an APK cleanly on Android TV & Fire TV (including AFTMM):
+     * 1) Push via raw binary `exec:cat` to /data/local/tmp + `pm install -r -t`
+     * 2) Push via raw binary `exec:cat` to /sdcard/Download + `pm install -r -t`
+     * 3) Fallback: native `dadb.install(file)`
      */
     private fun installApkReliable(localFile: File, displayName: String): String {
         val host = lastHost ?: throw IOException("Not connected")
         val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         val errors = mutableListOf<String>()
 
-        // Strategy 1: Native dadb.install (fastest streaming install)
-        try {
-            val client = openConnection(host, lastPort)
-            client.install(localFile)
-            return displayName
-        } catch (e: Throwable) {
-            errors.add("S1: ${e.message}")
-        }
-
-        // Strategy 2: Push to /data/local/tmp and pm install -r -t
+        // Strategy 1: Push to /data/local/tmp via raw exec:cat + pm install -r -t
         val remoteTmp = "/data/local/tmp/$safeName"
         try {
             pushFileReliable(localFile, remoteTmp)
@@ -128,16 +139,14 @@ class AdbManager(private val context: Context) {
                 (r.output + r.errorOutput).trim()
             }
             runCatching { withReconnect { it.shell("rm -f \"$remoteTmp\"") } }
-            if (out.contains("Success", ignoreCase = true)) {
-                return displayName
-            }
-            errors.add("S2: ${out.ifBlank { "no output" }}")
+            if (out.contains("Success", ignoreCase = true)) return displayName
+            errors.add("tmp: ${out.ifBlank { "no output" }}")
         } catch (e: Throwable) {
             runCatching { withReconnect { it.shell("rm -f \"$remoteTmp\"") } }
-            errors.add("S2: ${e.message}")
+            errors.add("tmp: ${e.message}")
         }
 
-        // Strategy 3: Push to /sdcard/Download and pm install -r -t
+        // Strategy 2: Push to /sdcard/Download via raw exec:cat + pm install -r -t
         val remoteSd = "/sdcard/Download/$safeName"
         try {
             pushFileReliable(localFile, remoteSd)
@@ -145,12 +154,19 @@ class AdbManager(private val context: Context) {
                 val r = client.shell("pm install -r -t \"$remoteSd\"")
                 (r.output + r.errorOutput).trim()
             }
-            if (out.contains("Success", ignoreCase = true)) {
-                return displayName
-            }
-            errors.add("S3: ${out.ifBlank { "no output" }}")
+            if (out.contains("Success", ignoreCase = true)) return displayName
+            errors.add("sd: ${out.ifBlank { "no output" }}")
         } catch (e: Throwable) {
-            errors.add("S3: ${e.message}")
+            errors.add("sd: ${e.message}")
+        }
+
+        // Strategy 3: Native dadb.install (streaming install)
+        try {
+            val client = openConnection(host, lastPort)
+            client.install(localFile)
+            return displayName
+        } catch (e: Throwable) {
+            errors.add("stream: ${e.message}")
         }
 
         error(errors.joinToString(" | "))
