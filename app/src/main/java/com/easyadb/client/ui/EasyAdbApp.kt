@@ -51,11 +51,40 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
 
     val apkPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
-    ) { uri -> if (uri != null) vm.installApk(uri) }
+    ) { uri -> if (uri != null) vm.requestInstallApk(uri) }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) vm.pushFile(uri) }
+
+    if (state.pendingApkUri != null && state.pendingApkName != null) {
+        AlertDialog(
+            onDismissRequest = vm::cancelInstallApk,
+            title = { Text(s.confirmInstallTitle, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${s.confirmInstallBody} ${state.pendingApkName}")
+                    if (!state.isConnected) {
+                        Text(
+                            text = s.noDevice,
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = vm::confirmInstallApk) {
+                    Text(s.confirmYes)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = vm::cancelInstallApk) {
+                    Text(s.confirmCancel)
+                }
+            }
+        )
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -90,10 +119,16 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
             }
         }
     ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentAlignment = Alignment.TopCenter
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .widthIn(max = 600.dp)
                 .padding(horizontal = 12.dp)
         ) {
             Spacer(Modifier.height(6.dp))
@@ -108,9 +143,9 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
                 onSelectMode = vm::setMode,
             )
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
 
-            // Connection Card with IP:port input (Wi-Fi) or OTG info
+            // Compact Connection Card with IP:port input (Wi-Fi) or OTG info
             ConnectionCard(
                 state = state,
                 s = s,
@@ -119,8 +154,13 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
                 onDisconnect = vm::disconnect,
             )
 
+            if (state.isInstallingApk) {
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
             if (!state.statusMessage.isNullOrBlank()) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = state.statusMessage!!,
                     fontSize = 12.sp,
@@ -131,7 +171,7 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
 
             // Main Content by Tab
             Box(modifier = Modifier.weight(1f)) {
@@ -142,7 +182,6 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
                         currentVersion = currentVersion,
                         onInstallApk = { apkPicker.launch(arrayOf("*/*")) },
                         onOpenTab = vm::setTab,
-                        onSelectDevice = vm::selectSavedDevice,
                         onCheckUpdate = { vm.checkForUpdates(currentVersion, openUrl) },
                     )
                     AppTab.APPS -> AppsScreen(
@@ -169,6 +208,7 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
                     )
                 }
             }
+        }
         }
     }
 }
@@ -321,46 +361,49 @@ private fun ConnectionCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(20.dp))
+            .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(dotColor))
-                    Column {
-                        Text(
-                            text = if (state.isConnected) state.deviceModel else s.noDevice,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = when {
-                                state.isConnecting -> s.statusConnecting
-                                state.isConnected -> "${s.statusConnected} • ${state.ipInput}"
-                                else -> s.statusDisconnected
-                            },
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+                    Text(
+                        text = when {
+                            state.isConnecting -> s.statusConnecting
+                            state.isConnected -> "${state.deviceModel} • ${s.statusConnected}"
+                            else -> "${s.noDevice} • ${s.statusDisconnected}"
+                        },
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 if (state.isConnected) {
-                    TextButton(onClick = onDisconnect) {
-                        Text(s.disconnectBtn, fontSize = 12.sp)
-                    }
+                    Text(
+                        text = s.disconnectBtn,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onDisconnect)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
                 }
             }
 
@@ -368,33 +411,36 @@ private fun ConnectionCard(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     OutlinedTextField(
                         value = state.ipInput,
                         onValueChange = onIpChange,
-                        placeholder = { Text(s.ipHint, fontSize = 12.sp) },
+                        placeholder = { Text(s.ipHint, fontSize = 11.sp, maxLines = 1) },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         textStyle = LocalTextStyle.current.copy(
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp
+                            fontSize = 12.sp
                         ),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
                     )
                     Button(
                         onClick = onConnect,
                         enabled = !state.isConnecting,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.heightIn(min = 44.dp)
                     ) {
-                        Text(s.connectBtn, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text(s.connectBtn, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
                     }
                 }
             } else {
                 Text(
                     text = s.otgHint,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -409,7 +455,6 @@ private fun HomeTilesScreen(
     currentVersion: String,
     onInstallApk: () -> Unit,
     onOpenTab: (AppTab) -> Unit,
-    onSelectDevice: (SavedDevice) -> Unit,
     onCheckUpdate: () -> Unit,
 ) {
     Column(
@@ -452,26 +497,6 @@ private fun HomeTilesScreen(
                 subtitle = s.tileShellSub,
                 onClick = { onOpenTab(AppTab.SHELL) }
             )
-        }
-
-        // Saved devices chips
-        Text(
-            text = s.savedDevices,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp)
-        )
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(state.savedDevices) { device ->
-                AssistChip(
-                    onClick = { onSelectDevice(device) },
-                    label = { Text(device.name, fontSize = 12.sp) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Tv, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                )
-            }
         }
 
         // Update from GitHub card
