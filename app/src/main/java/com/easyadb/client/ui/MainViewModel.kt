@@ -41,7 +41,7 @@ data class MainUiState(
     val shellOutput: String = "$ adb ready",
     val isCheckingUpdate: Boolean = false,
     val latestVersion: String? = null,
-    val latestApkUrl: String = "https://github.com/kitgit74/canale-way/releases/latest/download/CanaleWay.apk",
+    val latestApkUrl: String = "https://github.com/kitgit74/canale-way/releases/latest/download/Vladuska_v1.0.0.apk",
     val pendingApkUri: Uri? = null,
     val pendingApkName: String? = null,
     val isInstallingApk: Boolean = false,
@@ -323,7 +323,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val body = conn.inputStream.bufferedReader().use { it.readText() }
                         val json = JSONObject(body)
                         val tag = json.optString("tag_name").removePrefix("v").trim()
-                        var downloadUrl = "https://github.com/kitgit74/canale-way/releases/latest/download/CanaleWay.apk"
+                        var downloadUrl = "https://github.com/kitgit74/canale-way/releases/latest/download/Vladuska_v1.0.0.apk"
                         val assets = json.optJSONArray("assets")
                         if (assets != null) {
                             for (i in 0 until assets.length()) {
