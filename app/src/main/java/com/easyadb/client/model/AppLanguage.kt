@@ -72,6 +72,9 @@ data class UiStrings(
     val installBatchSummary: String,
     val tileUninstall: String,
     val tileUninstallSub: String,
+    val mustHaveBtn: String,
+    val driveDownloading: String,
+    val driveEmpty: String,
 )
 
 fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
@@ -136,6 +139,9 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
         installBatchSummary = "Installazione completata:",
         tileUninstall = "Rimuovi",
         tileUninstallSub = "Disinstalla app",
+        mustHaveBtn = "Must have",
+        driveDownloading = "Download…",
+        driveEmpty = "Cartella vuota",
     )
 
     AppLanguage.MD -> UiStrings(
@@ -199,6 +205,9 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
         installBatchSummary = "Instalare finalizată:",
         tileUninstall = "Șterge",
         tileUninstallSub = "Dezinstalează",
+        mustHaveBtn = "Must have",
+        driveDownloading = "Descărcare…",
+        driveEmpty = "Dosar gol",
     )
 
     AppLanguage.UA -> UiStrings(
@@ -262,5 +271,8 @@ fun stringsFor(lang: AppLanguage): UiStrings = when (lang) {
         installBatchSummary = "Встановлено:",
         tileUninstall = "Видалити",
         tileUninstallSub = "З ТВ-бокса",
+        mustHaveBtn = "Must have",
+        driveDownloading = "Завантаження…",
+        driveEmpty = "Папка порожня",
     )
 }
