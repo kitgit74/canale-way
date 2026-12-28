@@ -45,6 +45,9 @@ data class MainUiState(
     val pendingApkUri: Uri? = null,
     val pendingApkName: String? = null,
     val isInstallingApk: Boolean = false,
+    val pendingUploadUri: Uri? = null,
+    val pendingUploadName: String? = null,
+    val isUploadingFile: Boolean = false,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -233,14 +236,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadFiles(parent)
     }
 
-    fun pushFile(uri: Uri) {
+    fun requestUploadFile(uri: Uri) {
+        val name = getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx != -1 && cursor.moveToFirst()) cursor.getString(idx) else null
+        } ?: uri.lastPathSegment ?: "file"
+        _state.update { it.copy(pendingUploadUri = uri, pendingUploadName = name) }
+    }
+
+    fun cancelUploadFile() {
+        _state.update { it.copy(pendingUploadUri = null, pendingUploadName = null) }
+    }
+
+    fun confirmUploadFile() {
+        val uri = _state.value.pendingUploadUri ?: return
+        val s = stringsFor(_state.value.language)
+        if (!_state.value.isConnected) {
+            _state.update {
+                it.copy(pendingUploadUri = null, pendingUploadName = null, statusMessage = s.noDevice)
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                pendingUploadUri = null,
+                pendingUploadName = null,
+                isUploadingFile = true,
+                statusMessage = s.uploadingFile
+            )
+        }
         viewModelScope.launch {
             adb.pushFile(uri, _state.value.currentDir)
                 .onSuccess { target ->
-                    _state.update { it.copy(statusMessage = "Push → $target ✓") }
+                    _state.update {
+                        it.copy(isUploadingFile = false, statusMessage = "$target — ${s.uploadedOk}")
+                    }
                     loadFiles(_state.value.currentDir)
                 }
-                .onFailure { err -> _state.update { it.copy(statusMessage = err.message) } }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(isUploadingFile = false, statusMessage = "${s.errorPrefix} ${err.message}")
+                    }
+                }
         }
     }
 
