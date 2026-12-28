@@ -3,7 +3,6 @@ package com.easyadb.client.adb
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.util.Base64
 import com.easyadb.client.model.RemoteApp
 import com.easyadb.client.model.RemoteFile
 import dadb.AdbKeyPair
@@ -57,47 +56,104 @@ class AdbManager(private val context: Context) {
     }
 
     /**
-     * Uploads a local file using fast ADB sync push first; if the target TV box
-     * drops the sync stream (Broken pipe / Software caused connection abort),
-     * automatically falls back to small chunked base64 writes over adb shell.
+     * Pushes a local file with 2 reliable strategies:
+     * 1) Native ADB sync push (fresh connection).
+     * 2) Single-stream raw shell write (`cat > path` via open("shell:...")),
+     *    avoiding both Broken pipe in sync: and slow per-chunk shell round-trips.
      */
     private fun pushFileReliable(localFile: File, remotePath: String) {
         val host = lastHost ?: throw IOException("Not connected")
+        var syncError: Throwable? = null
         try {
             val client = openConnection(host, lastPort)
             client.push(localFile, remotePath)
             return
-        } catch (_: IOException) {
-            // Fall through to chunked shell transfer
+        } catch (e: Throwable) {
+            syncError = e
         }
 
-        // Fallback: safe 12 KB raw chunks encoded as base64 over adb shell
-        val b64Remote = "$remotePath.b64"
-        withReconnect { it.shell("rm -f \"$b64Remote\" \"$remotePath\"") }
-
-        val buffer = ByteArray(12 * 1024)
-        FileInputStream(localFile).use { input ->
-            while (true) {
-                val read = input.read(buffer)
-                if (read <= 0) break
-                val chunk = if (read == buffer.size) buffer else buffer.copyOf(read)
-                val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
-                withReconnect { client ->
-                    client.shell("printf '%s' '$b64' >> \"$b64Remote\"")
+        // Strategy 2: single streaming shell write (64 KB buffer)
+        try {
+            val client = openConnection(host, lastPort)
+            client.shell("rm -f \"$remotePath\"")
+            client.open("shell:cat > \"$remotePath\"").use { stream ->
+                val sink = stream.sink
+                val buffer = ByteArray(64 * 1024)
+                FileInputStream(localFile).use { input ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        sink.write(buffer, 0, read)
+                    }
+                    sink.flush()
                 }
             }
+            val remoteSize = withReconnect { c ->
+                c.shell("wc -c < \"$remotePath\"").output.trim().toLongOrNull() ?: -1L
+            }
+            if (remoteSize != localFile.length()) {
+                throw IOException("Size mismatch ($remoteSize / ${localFile.length()}). sync: ${syncError?.message}")
+            }
+        } catch (e: Throwable) {
+            throw IOException("Push failed: ${e.message} (sync: ${syncError?.message})", e)
+        }
+    }
+
+    /**
+     * Installs an APK with 3 reliable strategies:
+     * 1) Push to /data/local/tmp + pm install -r -t
+     * 2) Native dadb.install(file) (cmd package install -S)
+     * 3) Push to /sdcard/Download + pm install -r -t
+     */
+    private fun installApkReliable(localFile: File, displayName: String): String {
+        val host = lastHost ?: throw IOException("Not connected")
+        val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val errors = mutableListOf<String>()
+
+        // Strategy 1: Native dadb.install (fastest streaming install)
+        try {
+            val client = openConnection(host, lastPort)
+            client.install(localFile)
+            return displayName
+        } catch (e: Throwable) {
+            errors.add("S1: ${e.message}")
         }
 
-        val decodeOut = withReconnect { client ->
-            val r = client.shell("base64 -d \"$b64Remote\" > \"$remotePath\" && rm -f \"$b64Remote\"")
-            (r.output + r.errorOutput).trim()
+        // Strategy 2: Push to /data/local/tmp and pm install -r -t
+        val remoteTmp = "/data/local/tmp/$safeName"
+        try {
+            pushFileReliable(localFile, remoteTmp)
+            val out = withReconnect { client ->
+                val r = client.shell("pm install -r -t \"$remoteTmp\"")
+                (r.output + r.errorOutput).trim()
+            }
+            runCatching { withReconnect { it.shell("rm -f \"$remoteTmp\"") } }
+            if (out.contains("Success", ignoreCase = true)) {
+                return displayName
+            }
+            errors.add("S2: ${out.ifBlank { "no output" }}")
+        } catch (e: Throwable) {
+            runCatching { withReconnect { it.shell("rm -f \"$remoteTmp\"") } }
+            errors.add("S2: ${e.message}")
         }
-        val remoteSize = withReconnect { client ->
-            client.shell("wc -c < \"$remotePath\"").output.trim().toLongOrNull() ?: -1L
+
+        // Strategy 3: Push to /sdcard/Download and pm install -r -t
+        val remoteSd = "/sdcard/Download/$safeName"
+        try {
+            pushFileReliable(localFile, remoteSd)
+            val out = withReconnect { client ->
+                val r = client.shell("pm install -r -t \"$remoteSd\"")
+                (r.output + r.errorOutput).trim()
+            }
+            if (out.contains("Success", ignoreCase = true)) {
+                return displayName
+            }
+            errors.add("S3: ${out.ifBlank { "no output" }}")
+        } catch (e: Throwable) {
+            errors.add("S3: ${e.message}")
         }
-        if (remoteSize != localFile.length()) {
-            throw IOException("Transfer incomplete ($remoteSize / ${localFile.length()} bytes). $decodeOut")
-        }
+
+        error(errors.joinToString(" | "))
     }
 
     suspend fun connect(rawAddress: String): Result<String> = withContext(Dispatchers.IO) {
@@ -164,21 +220,26 @@ class AdbManager(private val context: Context) {
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     tempFile.outputStream().use { output -> input.copyTo(output) }
                 } ?: error("Cannot read selected APK")
-
-                val remoteTmp = "/data/local/tmp/$safeName"
+                if (tempFile.length() == 0L) error("Selected APK is empty")
                 try {
-                    pushFileReliable(tempFile, remoteTmp)
-                    val out = withReconnect { client ->
-                        val r = client.shell("pm install -r -t \"$remoteTmp\"")
-                        (r.output + r.errorOutput).trim()
-                    }
-                    runCatching { withReconnect { it.shell("rm -f \"$remoteTmp\"") } }
-                    if (!out.contains("Success", ignoreCase = true)) {
-                        error(out.ifBlank { "Install failed" })
-                    }
-                    fileName
+                    installApkReliable(tempFile, fileName)
                 } finally {
                     tempFile.delete()
+                }
+            }
+        }
+    }
+
+    suspend fun installApkFile(localFile: File, displayName: String): Result<String> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            runCatching {
+                if (!localFile.exists() || localFile.length() == 0L) {
+                    error("Downloaded APK file is empty")
+                }
+                try {
+                    installApkReliable(localFile, displayName)
+                } finally {
+                    localFile.delete()
                 }
             }
         }
@@ -224,29 +285,6 @@ class AdbManager(private val context: Context) {
                     target
                 } finally {
                     tempFile.delete()
-                }
-            }
-        }
-    }
-
-    suspend fun installApkFile(localFile: File, displayName: String): Result<String> = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            runCatching {
-                val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                val remoteTmp = "/data/local/tmp/$safeName"
-                try {
-                    pushFileReliable(localFile, remoteTmp)
-                    val out = withReconnect { client ->
-                        val r = client.shell("pm install -r -t \"$remoteTmp\"")
-                        (r.output + r.errorOutput).trim()
-                    }
-                    runCatching { withReconnect { it.shell("rm -f \"$remoteTmp\"") } }
-                    if (!out.contains("Success", ignoreCase = true)) {
-                        error(out.ifBlank { "Install failed" })
-                    }
-                    displayName
-                } finally {
-                    localFile.delete()
                 }
             }
         }
