@@ -1,22 +1,31 @@
 package com.easyadb.client.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF2563EB),
-    onPrimary = Color.White,
-    background = Color(0xFFF3F5F9),
-    surface = Color.White,
-    onBackground = Color(0xFF111827),
-    onSurface = Color(0xFF111827),
-    surfaceVariant = Color(0xFFE9EEF5),
-    onSurfaceVariant = Color(0xFF4B5563),
-    error = Color(0xFFDC2626),
+enum class AppThemeMode(val code: String) {
+    DARK("dark"),
+    PAPYRUS("papyrus");
+
+    companion object {
+        fun fromCode(code: String?): AppThemeMode =
+            entries.firstOrNull { it.code == code } ?: DARK
+    }
+}
+
+private val PapyrusColors = lightColorScheme(
+    primary = Color(0xFFB4692D),
+    onPrimary = Color(0xFFFFFBF2),
+    background = Color(0xFFF3EAD5),
+    surface = Color(0xFFFAF4E6),
+    onBackground = Color(0xFF352A1D),
+    onSurface = Color(0xFF352A1D),
+    surfaceVariant = Color(0xFFE3D5B8),
+    onSurfaceVariant = Color(0xFF705F47),
+    error = Color(0xFFB9382C),
 )
 
 private val DarkColors = darkColorScheme(
@@ -33,11 +42,11 @@ private val DarkColors = darkColorScheme(
 
 @Composable
 fun EasyAdbTheme(
-    darkTheme: Boolean = true,
+    themeMode: AppThemeMode = AppThemeMode.DARK,
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = if (themeMode == AppThemeMode.PAPYRUS) PapyrusColors else DarkColors,
         content = content
     )
 }
