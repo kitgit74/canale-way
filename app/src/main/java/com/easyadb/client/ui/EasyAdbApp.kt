@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.easyadb.client.drive.DriveItem
 import com.easyadb.client.model.*
 import com.easyadb.client.ui.theme.AppThemeMode
 
@@ -159,6 +160,49 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
         )
     }
 
+    if (state.pendingDriveItem != null) {
+        val item = state.pendingDriveItem!!
+        AlertDialog(
+            onDismissRequest = vm::cancelDriveAction,
+            title = {
+                Text(
+                    text = if (item.isApk) s.confirmInstallTitle else s.confirmUploadTitle,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(item.name, fontSize = 13.sp)
+                    if (!item.isApk) {
+                        Text(
+                            text = "→ ${state.currentDir}",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (!state.isConnected) {
+                        Text(
+                            text = s.noDevice,
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = vm::confirmDriveAction) {
+                    Text(if (item.isApk) s.confirmYes else s.confirmUploadYes)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = vm::cancelDriveAction) {
+                    Text(s.confirmCancel)
+                }
+            }
+        )
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -272,12 +316,12 @@ fun EasyAdbApp(vm: MainViewModel = viewModel()) {
                         onPushFile = { filePicker.launch(arrayOf("*/*")) },
                         onDeleteFile = vm::requestDeleteFile,
                     )
-                    AppTab.SHELL -> ShellScreen(
+                    AppTab.DRIVE -> DriveScreen(
                         state = state,
                         s = s,
-                        onInputChange = vm::setShellInput,
-                        onRun = { vm.runShellCommand() },
-                        onQuickCmd = { vm.runShellCommand(it) },
+                        onBack = vm::navigateDriveUp,
+                        onRefresh = { vm.loadDriveFolder() },
+                        onItemClick = vm::requestDriveAction,
                     )
                 }
             }
@@ -580,46 +624,74 @@ private fun HomeTilesScreen(
             )
         }
 
-        // Update from GitHub card
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
+        // Two compact bottom buttons: "Оновити" and "Must have" (no links shown)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
+                .padding(top = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .weight(1f)
+                    .height(48.dp)
+                    .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(enabled = !state.isCheckingUpdate, onClick = onCheckUpdate)
             ) {
-                Column {
-                    Text(
-                        text = "${s.versionLabel} v$currentVersion",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "GitHub • kitgit74/canale-way",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Button(
-                    onClick = onCheckUpdate,
-                    enabled = !state.isCheckingUpdate,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
                 ) {
                     Icon(
                         Icons.Rounded.SystemUpdate,
                         contentDescription = s.updateBtn,
-                        modifier = Modifier.size(16.dp)
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text(s.updateBtn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = s.updateBtn,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onOpenTab(AppTab.DRIVE) }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.CloudDownload,
+                        contentDescription = s.mustHaveBtn,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = s.mustHaveBtn,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -873,6 +945,100 @@ private fun FilesScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DriveScreen(
+    state: MainUiState,
+    s: UiStrings,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onItemClick: (DriveItem) -> Unit,
+) {
+    val currentTitle = state.driveStack.lastOrNull()?.second ?: s.mustHaveBtn
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = s.btnBack)
+                }
+                Text(
+                    text = currentTitle,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            TextButton(onClick = onRefresh) {
+                Text(s.btnRefresh, fontSize = 12.sp)
+            }
+        }
+
+        if (state.isLoadingDrive) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        } else if (state.driveItems.isEmpty()) {
+            Text(s.driveEmpty, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.driveItems, key = { it.id }) { item ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onItemClick(item) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        item.isFolder -> Icons.Rounded.Folder
+                                        item.isApk -> Icons.Rounded.InstallMobile
+                                        else -> Icons.Rounded.InsertDriveFile
+                                    },
+                                    contentDescription = null,
+                                    tint = if (item.isFolder || item.isApk) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = item.name,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (item.modified.isNotBlank()) {
+                                Text(
+                                    text = item.modified,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
